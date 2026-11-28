@@ -1,5 +1,6 @@
 import { worktreeBaseReport, worktreeRoots } from "../core/worktree.js";
 import { assertDshEnabled } from "../core/dsh.js";
+import { assertDshContainmentConsent } from "../extensions/dsh-containment.js";
 import { randomUUID } from "node:crypto";
 import { appendContextEvent } from "../core/context-journal.js";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -80,6 +81,7 @@ export interface JobSink {
 
 /** What a delegated run needs from the process that runs it (the session's MCP server or a job runner). */
 export interface RunContext {
+  dshWindowsScope?: import("../core/windows-job-scope.js").WindowsJobScope;
   /** Exact originating Bridge session, distinct from root ancestry or display names. */
   originSessionId?: string;
   /** Release machine startup admission once the native CLI reports its session. */
@@ -152,6 +154,8 @@ export async function runDelegate(
     if (target === "dsh") {
       if (a.host) throw new DelegateError("Remote DSH delegation cannot prove local originating-session consent", "failed");
       await assertDshEnabled(rc.home, rc.originSessionId);
+      await assertDshContainmentConsent(rc.home, rc.originSessionId, a.experimental_windows_containment === true);
+      if (a.experimental_windows_containment && (!background || !rc.dshWindowsScope)) throw new DelegateError("Experimental DSH containment requires an owned background runner; wait=true is unsupported", "failed");
     }
     return await runDelegateTurn(rc, target, a, signal, onProgress, background, job);
   }
@@ -547,6 +551,7 @@ async function runDelegateInner(
           checklistSection, linkRoot ? WORKTREE_LINK_HINT : null, link ? PROGRESS_HINT : null, link ? SIBLING_HINT : null, resourceSlotHint(cfg.resourceSlots, bundledCli())].filter(Boolean).join("\n\n"),
         title: (typeof job?.args?.title === "string" && job.args.title) || a.title,
         originSessionId: rc.originSessionId,
+        dshWindowsScope: rc.dshWindowsScope,
         cwd: workdir,
         sessionId: a.session_id ?? null,
         timeoutSec: a.timeout_sec ?? (background ? MAX_JOB_TIMEOUT_SEC : DEFAULT_DELEGATE_TIMEOUT_SEC),

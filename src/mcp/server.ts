@@ -14,6 +14,7 @@ import { restoreMuseContext } from "../core/muse-context.js";
 import { AntigravityHooks } from "./antigravity-hooks.js";
 import { museEnvSessionId } from "../core/muse.js";
 import { assertDshEnabled } from "../core/dsh.js";
+import { assertDshContainmentConsent } from "../extensions/dsh-containment.js";
 import { InboxAlertPolicy, inboxAlertSessionKey, claimInboxMessages, type SessionInboxAlerts } from "../core/inbox-alert-policy.js";
 import { readSessionParticipation, saveSessionParticipation } from "../core/session-participation.js";
 import { revokeSessionExtensions } from "../extensions/sessions.js";
@@ -1941,6 +1942,7 @@ export function registerTools(mcp: McpServer, ctx: ServerContext, targets: Codin
 
     asks.set(target, async ({ checklist, ...input }: DelegateArgs & { checklist?: ChecklistArg }, extra) => {
         if (target === "dsh") {
+          if (input.experimental_windows_containment) throw new Error("Experimental DSH containment requires background spawn (wait=false)");
           if (input.host) throw new Error("Remote DSH delegation cannot prove originating-session consent");
           await assertDshEnabled(ctx.home, node?.id);
         }
@@ -2015,6 +2017,8 @@ ${res.text || t("delegate.empty")}`, res.isError);
         if (target === "dsh") {
           if (input.host) throw new Error("Remote DSH delegation cannot prove originating-session consent");
           await assertDshEnabled(ctx.home, node?.id);
+          await assertDshContainmentConsent(ctx.home, node?.id, input.experimental_windows_containment === true);
+          if (input.experimental_windows_containment && (!ctx.runners || input.access === "ask")) throw new Error("Experimental DSH containment requires a bundled background runner with read or edit access");
         }
         requireRemoteHost(input.host);
         const preparedChecklist = checkChecklist(checklist, input);

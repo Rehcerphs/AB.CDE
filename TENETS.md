@@ -20,9 +20,11 @@ and cannot grant permissions. Credentials stay outside prompts and HTTP results.
   flags. Fake CLI tests precede any separately requested provider execution.
 - Local tools. Reuse existing Bridge recovery, Windows ownership, command runners
   and data stores where possible. Add long-command completion, artifact hashes
-  and verifier evidence, budget/attempt guards, review-backed agent/domain grades,
+  and verifier evidence, budget/attempt guards,
   deterministic inactivity/crash observations, local advisory inference, protected
   local secret use and hardware status. A feature setting must gate actual behavior.
+  Grading authority, scoring and strength summaries are deferred at the user's
+  request. Existing unscored proposals do not establish approved reviews.
 - Dashboard. Give each feature its own setting, input validation and operational
   status. Expose tools through the existing authenticated dashboard routes. Show
   unknown and uncertain results truthfully. Keep routine messaging at one send call.
@@ -53,6 +55,13 @@ to an exact existing conversation. Never fall back to agy resume/print or a new
 conversation. Notice/direct modes retain session opt-in, dedup and alert limits.
 Report transport acceptance separately from consumption and fake tests from live proof.
 
+DSH Windows containment is experimental and limited to newly launched bundled
+background workers. Global/session availability plus the optional spawn argument
+select it; no extra agent tool calls or routine diagnostics are required. Assign
+only the dedicated runner before DSH starts, never shared hosts. Requested setup
+failure stops without retry or uncontained fallback; uncertain cleanup holds
+queued follow-ups. Other agents retain upstream ownership behavior.
+
 Publish accumulated integration work as stacked review units with bounded source
 diffs, preserving source-commit mappings. The local integration branch is not a
 single oversized review or deployment. Do not publish generated bundles as source.
@@ -78,6 +87,6 @@ Record actual test commands and results in the handoff, keeping logs outside Git
 ## Git ownership
 
 origin is the user's GitHub fork. upstream is rennerdo30/agent-bridge.
-The integration branch is feat/opt-in-local-tools, based on
+The integration branch is release/rc1-integration, based on
 54b5c250197036ca396a19137a668dcfb3f7dc3e. Give independent implementation
 packages separate feature branches/worktrees and review before integration.

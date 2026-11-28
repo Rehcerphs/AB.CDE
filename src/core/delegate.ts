@@ -369,6 +369,8 @@ export function runProcess(opts: {
 }
 
 export interface DelegateRequest {
+  /** Internal runner-owned handle; never accepted from tool arguments or environment. */
+  dshWindowsScope?: import("./windows-job-scope.js").WindowsJobScope;
   /** Authenticated originating Bridge peer id; never accepted from public spawn arguments. */
   originSessionId?: string;
   /** Claude-only native MCP exposure; other targets keep their existing approval routing. */

@@ -1,5 +1,6 @@
 import { ProjectGroups } from "../core/project-groups.js";
 import { assertDshControlEnabled } from "../core/dsh.js";
+import { assertDshContainmentConsent, holdDshContainmentFollowUps } from "../extensions/dsh-containment.js";
 import { worktreeProcesses, worktreeProcessReport } from "../core/worktree-processes.js";
 import { canControlJob } from "../core/job-ownership.js";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ import { resumeArgs, runDelegate, type JobSink, type RunContext } from "./delega
 import { CONTROL_CONVERSATION_PREFIX, JOB_PEER_PREFIX, RUNNER_HEARTBEAT_MS, writeRunnerState, type RunnerSpec } from "./job-host.js";
 import { jobReport, NOTE_CONVERSATION_SUFFIX, PAUSE_HELD_NOTE, PAUSE_RACE_NOTE, pauseReasonText, QUEUED_FOLLOW_UP_NOTE, sessionOfError, waitForApproval, type Job, type RunnerControl, type RunnerState } from "./jobs.js";
 import { changedJobArgs } from "./job-settings.js";
-import { processCleanupReport, establishWindowsJobScope, type WindowsJobScope } from "../core/windows-job-scope.js";
+import { processCleanupReport, establishWindowsJobScope, startWindowsJobScope, type WindowsJobScope } from "../core/windows-job-scope.js";
 import type { Logger } from "../core/logger.js";
 import { closeJobWorktree } from "../core/job-close.js";
 import { recordWorktreeProcessProofWithRetry } from "../core/worktree-state.js";
@@ -107,13 +108,21 @@ export async function runJobRunner(specFile: string | undefined): Promise<number
     // before its first versioned state write; the broker/election hot paths never await this.
     // Publish the real runner PID before Windows ownership or machine admission can wait.
     await publishInitialRunnerState(spec, log);
-    if (process.platform === "win32") {
+    const dshContainment = spec.target === "dsh" && spec.args.experimental_windows_containment === true;
+    await assertDshContainmentConsent(home, spec.originSessionId, dshContainment);
+    if (process.platform === "win32" && (spec.target !== "dsh" || dshContainment)) {
       const controller = new AbortController();
       const stop = () => controller.abort();
       process.on("SIGTERM", stop); process.on("SIGINT", stop);
       try {
         const release = await acquireStartup(home, controller.signal, spec.job.name);
-        try { controller.signal.throwIfAborted(); scope = await establishWindowsJobScope(log); }
+        try {
+          controller.signal.throwIfAborted();
+          // DSH's experimental opt-in is strict and attempted once. Never run
+          // uncontained after a failed requested setup or attach a shared server.
+          scope = dshContainment ? await startWindowsJobScope(log) : await establishWindowsJobScope(log);
+          if (controller.signal.aborted) throw new Error("Runner cancelled during containment setup");
+        }
         finally { release(); }
       } finally { process.off("SIGTERM", stop); process.off("SIGINT", stop); }
     }
@@ -371,7 +380,7 @@ export async function runOwnedJobRunner(spec: RunnerSpec, log: Logger, scope: Wi
     }, PROGRESS_SAVE_MS);
   };
   configurePathDisplay(spec.cfg.pathDisplay ?? { preferAlias: true });
-  const rc: RunContext = { originSessionId: spec.originSessionId, agent: spec.byAgent, cfg: spec.cfg, home, log, me: () => owner, cwd: () => spec.cwd, jobs: sink, jobNode: node };
+  const rc: RunContext = { originSessionId: spec.originSessionId, dshWindowsScope: spec.target === "dsh" ? scope ?? undefined : undefined, agent: spec.byAgent, cfg: spec.cfg, home, log, me: () => owner, cwd: () => spec.cwd, jobs: sink, jobNode: node };
 
   /**
    * A turn's final report: persisted in the runner state before the first send, then delivered once under a stable
@@ -490,12 +499,15 @@ export async function runOwnedJobRunner(spec: RunnerSpec, log: Logger, scope: Wi
       }
       break;
     }
+    if (holdDshContainmentFollowUps(spec.target, Boolean(scope), processesStopped)) {
+      text += "\n\nExperimental DSH containment: cleanup is uncertain or processes remain. Queued follow-ups are held for operator review; no automatic replacement was started.";
+    }
     const report = jobReport(job, status, Math.round((Date.now() - job.startedAt) / 1000), text, cause, home);
     log.info("job turn finished", { status, sessionId: job.sessionId, cause });
     // The supervisor's JobManager emits the finish/fail notification when it settles this
     // result. A detached notifier here would remain inside this runner's owned job scope.
     // Follow-ups that arrived meanwhile go out right away, into the same session, from this runner.
-    if (job.queue.length && job.sessionId && !job.controller.signal.aborted && !usageRefused(job) && !job.usagePendingControls?.length) {
+    if (job.queue.length && job.sessionId && !job.controller.signal.aborted && !usageRefused(job) && !job.usagePendingControls?.length && !holdDshContainmentFollowUps(spec.target, Boolean(scope), processesStopped)) {
       const queued = job.queue.splice(0).join("\n\n");
       job.usagePendingControls = job.usageQueuedControls;
       job.usageQueuedControls = [];

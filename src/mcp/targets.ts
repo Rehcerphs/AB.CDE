@@ -42,6 +42,7 @@ export interface RelayWiring {
 
 /** Target-specific options accepted by spawn (with agent) on top of the common ones. */
 export interface TargetArgs {
+  experimental_windows_containment?: boolean;
   access?: Access;
   relay?: RelayWiring;
   sandbox?: string;
@@ -111,10 +112,13 @@ export const DELEGATION_TARGETS: Record<CodingAgent, DelegationTarget> = {
     modelExample: "native profile only; overrides unsupported",
     effortExample: "native profile only; overrides unsupported",
     defaultModel: () => null,
-    schema: {},
+    schema: { experimental_windows_containment: z.boolean().optional().describe("Experimental, default false. Background DSH only: require Windows Job Object ownership before launch; requires global and exact session windowsContainment grants. Setup failure stops the run; uncertain cleanup holds follow-ups.") },
     permissionNote: () => "Requires extensions.enabled.dsh AND explicit originating-session opt-in; new sessions are disabled. Native headless profile, current workspace only. read/ask use read-only; edit requires native DSH_PERMISSION_MODE=workspace-write. Approvals stop (never auto-approved). Live steering/hooks and new-session discovery are unsupported.",
     permission: (_cfg, a) => a.access === "edit" ? "workspace-write" : "read-only",
-    run: (cfg, base, a) => delegateToDsh({ ...base, bin: cfg.dshBin, access: a.access }),
+    run: (cfg, base, a) => {
+      if (a.experimental_windows_containment && !base.dshWindowsScope) throw new DelegateError("Experimental DSH containment requires an owned background runner; wait=true is unsupported", "failed");
+      return delegateToDsh({ ...base, bin: cfg.dshBin, access: a.access });
+    },
   },
   antigravity: {
     title: "Google Antigravity CLI (agy)",

@@ -7,9 +7,10 @@ import { DEFAULT_CONFIG } from "../src/core/config.js";
 import { readRunnerState, type RunnerSpec } from "../src/mcp/job-host.js";
 import { runJobRunner } from "../src/mcp/job-runner.js";
 
-const { delegate, ownership } = vi.hoisted(() => ({ delegate: vi.fn(), ownership: vi.fn().mockResolvedValue(null) }));
+const { delegate, ownership, strictOwnership, consent } = vi.hoisted(() => ({ delegate: vi.fn(), ownership: vi.fn().mockResolvedValue(null), strictOwnership: vi.fn(), consent: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../src/extensions/dsh-containment.js", async original => ({ ...await original<typeof import("../src/extensions/dsh-containment.js")>(), assertDshContainmentConsent: consent }));
 vi.mock("../src/mcp/delegate-run.js", async original => ({ ...await original<typeof import("../src/mcp/delegate-run.js")>(), runDelegate: delegate }));
-vi.mock("../src/core/windows-job-scope.js", async original => ({ ...await original<typeof import("../src/core/windows-job-scope.js")>(), establishWindowsJobScope: ownership }));
+vi.mock("../src/core/windows-job-scope.js", async original => ({ ...await original<typeof import("../src/core/windows-job-scope.js")>(), establishWindowsJobScope: ownership, startWindowsJobScope: strictOwnership }));
 vi.mock("../src/core/node.js", async () => {
   const { EventEmitter } = await import("node:events");
   return { BridgeNode: class extends EventEmitter {
@@ -20,6 +21,24 @@ vi.mock("../src/core/node.js", async () => {
     // A broker send result always carries the stored messages (SendResult.messages is required by the protocol).
     async send() { return { messages: [{ id: "stored" }], deliveredTo: [], queuedFor: [] }; }
   } };
+});
+
+it.skipIf(process.platform !== "win32")("DSH ownership stays off by default and a requested failure never starts DSH or retries", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ab-dsh-owned-")); homes.push(home);
+  const args = { prompt: "Continue", title: "Owned worker", session_id: "saved-session" };
+  const spec: RunnerSpec = { home, target: "dsh", originSessionId: "exact-origin", args, base: args, owner: "parent", byAgent: "codex", cwd: home, cfg: DEFAULT_CONFIG,
+    job: { id: "owned-dsh", name: "dsh-job-owned", agent: "dsh", model: null, prompt: "Task", startedAt: Date.now(), sessionId: "saved-session", workdir: home, worktree: null, allowedServers: [] } };
+  const file = join(home, "dsh.spec.json"); writeFileSync(file, JSON.stringify(spec));
+  delegate.mockResolvedValue({ text: "done", sessionId: "saved-session", isError: false, details: {} });
+  expect(await runJobRunner(file)).toBe(0);
+  expect(ownership).not.toHaveBeenCalled(); expect(strictOwnership).not.toHaveBeenCalled(); expect(delegate).toHaveBeenCalledOnce();
+  delegate.mockClear();
+  spec.args = { ...args, experimental_windows_containment: true };
+  writeFileSync(file, JSON.stringify(spec));
+  strictOwnership.mockRejectedValueOnce(new Error("assignment unavailable"));
+  await expect(runJobRunner(file)).rejects.toThrow("assignment unavailable");
+  expect(consent).toHaveBeenLastCalledWith(home, "exact-origin", true);
+  expect(strictOwnership).toHaveBeenCalledOnce(); expect(ownership).not.toHaveBeenCalled(); expect(delegate).not.toHaveBeenCalled();
 });
 const homes: string[] = [];
 afterEach(() => { closeMetadataDbs(); homes.splice(0).forEach(home => rmSync(home, { recursive: true, force: true })); vi.clearAllMocks(); });
