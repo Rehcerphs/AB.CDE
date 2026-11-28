@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DEFAULT_CLAUDE_BIN, DEFAULT_CODEX_BIN, DEFAULT_MUSE_BIN, DEFAULT_OPENCODE_BIN } from "../core/constants.js";
 import { delegateToClaude, delegateToCodex, delegateToOpencode, resolveBinary, type DelegateResult } from "../core/delegate.js";
 import { delegateToMuse } from "../core/muse.js";
+import { delegateToDsh } from "../core/dsh.js";
 import type { Logger } from "../core/logger.js";
 import type { CodingAgent } from "../core/protocol.js";
 import { delegateToAntigravity } from "../core/antigravity.js";
@@ -25,7 +26,7 @@ const RUN_TIMEOUT_SEC = 300;
 const REPEATS = 3;
 const CANCEL_AFTER_MS = 8_000;
 const CANCEL_GRACE_MS = 10_000;
-const BINS: Record<CodingAgent, string> = { claude: DEFAULT_CLAUDE_BIN, codex: DEFAULT_CODEX_BIN, opencode: DEFAULT_OPENCODE_BIN, antigravity: "agy", muse: DEFAULT_MUSE_BIN };
+const BINS: Record<CodingAgent, string> = { claude: DEFAULT_CLAUDE_BIN, codex: DEFAULT_CODEX_BIN, opencode: DEFAULT_OPENCODE_BIN, antigravity: "agy", muse: DEFAULT_MUSE_BIN, dsh: process.env.AGENT_BRIDGE_DSH_BIN ?? "dsh" };
 
 type Access = "read" | "edit";
 export type ReliabilitySection = "core" | "live";
@@ -35,6 +36,7 @@ let models: Partial<Record<CodingAgent, string>> = {};
 
 function run(agent: CodingAgent, prompt: string, cwd: string, access: Access, log: Logger, signal?: AbortSignal): Promise<DelegateResult> {
   const base = { prompt, cwd, sessionId: null, timeoutSec: RUN_TIMEOUT_SEC, log, signal, model: models[agent] ?? null };
+  if (agent === "dsh") return delegateToDsh({ ...base, bin: BINS.dsh, access });
   if (agent === "antigravity") return delegateToAntigravity({ ...base, bin: BINS.antigravity, access });
   if (agent === "codex") return delegateToCodex({ ...base, bin: BINS.codex, sandbox: access === "edit" ? "workspace-write" : "read-only" });
   if (agent === "claude") return delegateToClaude({ ...base, bin: BINS.claude, permissionMode: access === "edit" ? "acceptEdits" : "default" });

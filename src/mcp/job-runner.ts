@@ -1,4 +1,5 @@
 import { ProjectGroups } from "../core/project-groups.js";
+import { assertDshControlEnabled } from "../core/dsh.js";
 import { worktreeProcesses, worktreeProcessReport } from "../core/worktree-processes.js";
 import { canControlJob } from "../core/job-ownership.js";
 import { join } from "node:path";
@@ -276,6 +277,11 @@ export async function runOwnedJobRunner(spec: RunnerSpec, log: Logger, scope: Wi
     } catch {
       return;
     }
+    if (target === "dsh" && !["cancel", "pause"].includes(c.type)) {
+      // Session opt-in never transfers with ownership, display names, or project-master status.
+      try { await assertDshControlEnabled(home, spec.originSessionId, m.from.id); }
+      catch { log.warn("DSH control retained: session opt-in unavailable or revoked"); return; }
+    }
     // A pause holds the job, not one turn: one sent while this runner switched to a queued continuation
     // still applies. Only control mail older than this runner (an earlier runner's turn) is ignored.
     if (c.type === "pause" && !isCurrentRunnerCancel(m.createdAt, runnerStartedAt) || c.type === "cancel" && !isCurrentRunnerCancel(m.createdAt, job.startedAt)) {
@@ -365,7 +371,7 @@ export async function runOwnedJobRunner(spec: RunnerSpec, log: Logger, scope: Wi
     }, PROGRESS_SAVE_MS);
   };
   configurePathDisplay(spec.cfg.pathDisplay ?? { preferAlias: true });
-  const rc: RunContext = { agent: spec.byAgent, cfg: spec.cfg, home, log, me: () => owner, cwd: () => spec.cwd, jobs: sink, jobNode: node };
+  const rc: RunContext = { originSessionId: spec.originSessionId, agent: spec.byAgent, cfg: spec.cfg, home, log, me: () => owner, cwd: () => spec.cwd, jobs: sink, jobNode: node };
 
   /**
    * A turn's final report: persisted in the runner state before the first send, then delivered once under a stable

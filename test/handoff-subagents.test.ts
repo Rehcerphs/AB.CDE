@@ -22,6 +22,7 @@ import { makeEnv, until, type TestEnv } from "./helpers.js";
 import type { PeerInfo } from "../src/core/protocol.js";
 import { chooseJobRecipient, mastersFor } from "../src/core/job-ownership.js";
 import { migrateJobArchives } from "../src/core/job-archive-migration.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 
 let env: TestEnv, source: BridgeNode, target: BridgeNode;
 let extra: BridgeNode[] = [];
@@ -43,7 +44,11 @@ beforeEach(async () => {
   // Finish the empty fixture's archive migration before starting its broker
   // worker or publishing legacy job records. Ownership tests must not race DDL.
   await migrateJobArchives(path());
-  source = env.node("claude-source"); target = env.node("codex-target", "codex"); await source.start(); await target.start();
+  source = env.node("claude-source"); target = env.node("codex-target", "codex");
+  await source.setSessionId("source-root"); await target.setSessionId("target-root");
+  saveSessionParticipation(env.home, { agent: "claude", nativeSessionId: "source-root" }, { acceptingJobs: true });
+  saveSessionParticipation(env.home, { agent: "codex", nativeSessionId: "target-root" }, { acceptingJobs: true });
+  await source.start(); await target.start();
   // Joining peers does not await startup ask reconciliation in the history
   // worker. Drain that writer before tests seed records or create managers.
   await source.projectJobs();
@@ -51,13 +56,22 @@ beforeEach(async () => {
 afterEach(async () => { await ui?.close(); ui = undefined; for (const m of managers.splice(0)) m.cancelAll(); for (const n of extra.splice(0)) await n.stop(); await env.cleanup(); });
 
 describe("local subagent ownership handoff", () => {
+  it("refuses handoff to an opted-out receiving session without changing saved ownership", async () => {
+    save([record("acceptance", { status: "paused" })]);
+    saveSessionParticipation(env.home, { agent: "codex", nativeSessionId: "target-root" }, { acceptingJobs: false });
+    await expect(source.handoffSubagents({ to: target.name })).rejects.toThrow("not opted in");
+    expect(readStore(path())[0]).toMatchObject({ owner: source.name, status: "paused" });
+  });
   it("routes a legacy direct job to its current owner despite stale root lineage", async () => {
     const job = record("legacy", { owner: target.name });
     expect(mastersFor(job)).toEqual([target.name]);
     expect(chooseJobRecipient(job, await source.peers())).toBe(target.name);
   });
   it.each(["claude", "codex", "opencode", "antigravity"] as const)("moves all jobs to a live %s session with history and a waking inventory", async (agent) => {
-    const to = env.node(`${agent}-receiver`, agent); await to.start();
+    const to = env.node(`${agent}-receiver`, agent);
+    await to.setSessionId(`${agent}-receiver-native`);
+    saveSessionParticipation(env.home, { agent, nativeSessionId: `${agent}-receiver-native` }, { acceptingJobs: true });
+    await to.start();
     save([record("a"), record("b", { status: "failed" })]);
     const result = await source.handoffSubagents({ to: to.name, note: "Review the evidence" });
     expect(result.jobs).toHaveLength(2);
