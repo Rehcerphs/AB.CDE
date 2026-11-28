@@ -55,6 +55,13 @@ to an exact existing conversation. Never fall back to agy resume/print or a new
 conversation. Notice/direct modes retain session opt-in, dedup and alert limits.
 Report transport acceptance separately from consumption and fake tests from live proof.
 
+DSH Windows containment is experimental and limited to newly launched bundled
+background workers. Global/session availability plus the optional spawn argument
+select it; no extra agent tool calls or routine diagnostics are required. Assign
+only the dedicated runner before DSH starts, never shared hosts. Requested setup
+failure stops without retry or uncontained fallback; uncertain cleanup holds
+queued follow-ups. Other agents retain upstream ownership behavior.
+
 Publish accumulated integration work as stacked review units with bounded source
 diffs, preserving source-commit mappings. The local integration branch is not a
 single oversized review or deployment. Do not publish generated bundles as source.

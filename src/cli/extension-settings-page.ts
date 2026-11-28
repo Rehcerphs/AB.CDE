@@ -4,7 +4,7 @@ const FEATURES = [
   ["artifactVerification", "Artifact verification"], ["budgetGuards", "Budget guards"],
   ["workerGrading", "Worker grading"], ["stalledJobAlerts", "Stalled job alerts"],
   ["localReasoner", "Local advisory reasoner"], ["sealedSecrets", "Sealed secrets"],
-  ["hardwareStatus", "Hardware status"], ["windowsContainment", "Windows containment"],
+  ["hardwareStatus", "Hardware status"], ["windowsContainment", "Windows containment (experimental)"],
 ] as const;
 
 const ACTIONS = [

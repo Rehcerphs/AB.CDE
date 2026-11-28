@@ -17,6 +17,7 @@ import { readUsage } from "../src/core/usage.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 import { saveExtensionSettings } from "../src/extensions/config.js";
 import { saveSessionExtensions } from "../src/extensions/sessions.js";
+import { assertDshContainmentConsent, holdDshContainmentFollowUps } from "../src/extensions/dsh-containment.js";
 
 describe("DSH isolated headless adapter", () => {
   let home: string, bin: string, record: string;
@@ -60,6 +61,22 @@ else process.stdout.write(JSON.stringify({bridge_run_id:id,status:process.env.FA
   it("defaults disabled and never starts the CLI", async () => {
     await expect(delegateToDsh(request())).rejects.toThrow("globally disabled");
     expect(existsSync(record)).toBe(false);
+  });
+  it("requires separate live containment consent and never treats availability as a run request", async () => {
+    enable();
+    await assertDshContainmentConsent(home, undefined, false, "win32");
+    await expect(assertDshContainmentConsent(home, session, true, "linux")).rejects.toThrow("requires Windows");
+    await expect(assertDshContainmentConsent(home, session, true, "win32")).rejects.toThrow("exact live session");
+    saveExtensionSettings(home, { enabled: { windowsContainment: true } });
+    await expect(assertDshContainmentConsent(home, session, true, "win32")).rejects.toThrow("exact live session");
+    saveSessionExtensions(home, session, { enabled: { dsh: true, windowsContainment: true } }, id => id === session ? incarnation : null);
+    await assertDshContainmentConsent(home, session, true, "win32");
+    await expect(assertDshContainmentConsent(home, "different-session", true, "win32")).rejects.toThrow("exact live session");
+    expect(() => DELEGATION_TARGETS.dsh.run(DEFAULT_CONFIG, request(), { experimental_windows_containment: true })).toThrow("owned background runner");
+    expect(existsSync(record)).toBe(false);
+    expect(holdDshContainmentFollowUps("dsh", true, false)).toBe(true);
+    expect(holdDshContainmentFollowUps("dsh", true, true)).toBe(false);
+    expect(holdDshContainmentFollowUps("codex", true, false)).toBe(false);
   });
   it("requires both global availability and exact session consent", async () => {
     enable({}, true);

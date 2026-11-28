@@ -36,6 +36,20 @@ completion criteria. Existing unscored/default-off compatibility code remains in
 
 ## Context component decisions
 
+### Selected follow-up: B12 experimental DSH Windows containment
+
+The user selected only DSH workers launched through this fork; DSH desktop-native
+tools and installed profiles are excluded. Reuse the existing private Job Object
+helper. Keep global/session options default off and require the optional
+`experimental_windows_containment: true` argument on a normal background spawn.
+No additional mandatory agent tool calls, periodic checks or diagnostics in the
+ordinary workflow. Ownership must be confirmed before launch; failed setup stops
+without retry, uncertain cleanup holds follow-ups. Bounded local disposable-process
+proof is distinct from a real DSH/provider task. No deployment or restart.
+Implementation verified with30 tests/5 files, typecheck and build. Reuses existing
+saved-result/deduplicated completion delivery; no extra watcher or agent polling.
+Real Windows disposable tree tests passed; actual DSH/provider execution is open.
+
 - DSH cue-bank: candidate for local keyword/topic-switch recall patterns, not an
   automatic installation. Its cross-profile/user storage needs project isolation
   and per-session capture/recall opt-in. Pin and review source/license before reuse.
