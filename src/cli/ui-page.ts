@@ -7,6 +7,8 @@ import { FAVICON_HREF, LOGO_SVG } from "./logo.js";
 import { renderMarkdown } from "./markdown.js";
 import { DEFAULT_NETWORK_PORT, NETWORK_NAME_PATTERN } from "../network/constants.js";
 import { QUESTION_PARENT_TIMEOUT_MS } from "../core/question-delegation.js";
+import { extensionSettingsMarkup, extensionSettingsScript } from "./extension-settings-page.js";
+import { sessionParticipationMarkup, sessionParticipationScript } from "./session-participation-page.js";
 
 /** Default HTML is byte-identical; the fixed local entry is inserted only for a ready prepared host. */
 export function safeMobileStatus(value: unknown): string {
@@ -435,7 +437,7 @@ export const UI_PAGE = `<!doctype html>
   --accent: #4f46e5; --accent-soft: #eef0ff; --on-accent: #ffffff; --ok: #15803d; --ok-soft: #e8f6ed; --warn: #b45309; --warn-soft: #fdf3e2;
   /* One blue: "working" uses the accent, so selection, chips, badges and bubbles share a single hue. */
   --bad: #c2410c; --bad-soft: #fdeee6; --busy: var(--accent); --busy-soft: var(--accent-soft);
-  --claude: #d97757; --codex: #0f9d76; --opencode: #3b82f6; --antigravity: #a78bfa; --muse: #f472b6; --other: #8b93a5;
+  --claude: #d97757; --codex: #0f9d76; --opencode: #3b82f6; --antigravity: #a78bfa; --muse: #f472b6; --dsh: #4db6ac; --other: #8b93a5;
   --shadow: 0 1px 2px rgba(16, 24, 40, .05);
   --pop: 0 16px 40px rgba(16, 24, 40, .16);
   --sans: "Segoe UI Variable Text", "Segoe UI Variable", "SF Pro Text", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -532,7 +534,7 @@ h3 .n { color: var(--faint); font-weight: 500; }
 .dot.off { background: var(--faint); }
 .av { width: 34px; height: 34px; border-radius: 9px; flex: none; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 14px; background: var(--other); }
 .av.sm { width: 26px; height: 26px; border-radius: 7px; font-size: 12px; }
-.av.claude { background: var(--claude); } .av.codex { background: var(--codex); } .av.opencode { background: var(--opencode); } .av.antigravity { background: var(--antigravity); } .av.muse { background: var(--muse); }
+.av.claude { background: var(--claude); } .av.codex { background: var(--codex); } .av.opencode { background: var(--opencode); } .av.antigravity { background: var(--antigravity); } .av.muse { background: var(--muse); } .av.dsh { background: var(--dsh); }
 .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .pill.running { background: var(--busy-soft); color: var(--busy); }
 .pill.done { background: var(--ok-soft); color: var(--ok); }
@@ -807,7 +809,7 @@ main.wrap { padding-top: 32px; max-width: 1240px; }
 /* The harness a session runs on, next to its title, in the agent's colour. */
 .chip.harness { font-weight: 600; font-size: 10.5px; padding: 0 6px; margin-left: 6px; vertical-align: 1px; border-color: transparent; }
 .chip.harness.claude { color: var(--claude); } .chip.harness.codex { color: var(--codex); } .chip.harness.opencode { color: var(--opencode); }
-.chip.harness.antigravity { color: var(--antigravity); } .chip.harness.muse { color: var(--muse); }
+.chip.harness.antigravity { color: var(--antigravity); } .chip.harness.muse { color: var(--muse); } .chip.harness.dsh { color: var(--dsh); }
 
 /* Overview: one figures strip instead of a card per number. */
 #ovStats { display: flex; flex-wrap: wrap; gap: 0; background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
@@ -1138,6 +1140,8 @@ form#send select#to {
       </form>
     </details></div>
     <div class="block hidden" id="ovSlotsBox"><h3>Resource slots <span class="n">holders, then the queue in order</span></h3><div class="panel rows" id="ovSlots"></div></div>
+    ${extensionSettingsMarkup()}
+    ${sessionParticipationMarkup()}
     <div class="block"><h3>Sessions <span class="n" id="ovCount"></span></h3><div id="ovSessions" class="cards"></div></div>
     <div class="block"><h3>Subagents <span class="n">working first, then newest finished</span></h3><div class="panel rows" id="ovRuns"></div></div>
     <div class="block" id="ovMsgBox"><h3>Messages</h3><div class="panel"><div id="ovMsgs" class="msgs"></div></div></div>
@@ -1173,7 +1177,7 @@ form#send select#to {
           <button type="button" role="radio" aria-checked="true" data-v="">Everything</button><button type="button" role="radio" aria-checked="false" data-v="message">Messages</button><button type="button" role="radio" aria-checked="false" data-v="run">Subagent runs</button><button type="button" role="radio" aria-checked="false" data-v="question">Questions</button><button type="button" role="radio" aria-checked="false" data-v="decision">Decisions</button><button type="button" role="radio" aria-checked="false" data-v="transcript">Chats</button>
         </div>
         <div class="seg" role="radiogroup" aria-label="Agent" data-seg="sAgent">
-          <button type="button" role="radio" aria-checked="true" data-v="">All agents</button><button type="button" role="radio" aria-checked="false" data-v="claude">Claude</button><button type="button" role="radio" aria-checked="false" data-v="codex">Codex</button><button type="button" role="radio" aria-checked="false" data-v="opencode">opencode</button><button type="button" role="radio" aria-checked="false" data-v="antigravity">Antigravity</button><button type="button" role="radio" aria-checked="false" data-v="muse">Muse</button>
+          <button type="button" role="radio" aria-checked="true" data-v="">All agents</button><button type="button" role="radio" aria-checked="false" data-v="claude">Claude</button><button type="button" role="radio" aria-checked="false" data-v="codex">Codex</button><button type="button" role="radio" aria-checked="false" data-v="opencode">opencode</button><button type="button" role="radio" aria-checked="false" data-v="antigravity">Antigravity</button><button type="button" role="radio" aria-checked="false" data-v="muse">Muse</button><button type="button" role="radio" aria-checked="false" data-v="dsh">DSH</button>
         </div>
         <label class="toggle" title="A low-cost model (Haiku, Luna or a free opencode model) reads the top results and answers with sources"><input type="checkbox" id="sAnswer"><span class="track" aria-hidden="true"></span>Summarize</label>
         <input type="hidden" id="sKind" value=""><input type="hidden" id="sAgent" value="">
@@ -1364,6 +1368,7 @@ const PERMISSIONS = {
   opencode: { key: "auto_approve", options: [["false", "asks first"], ["true", "auto-approve · anything"]] },
   antigravity: { key: "access", options: [["read", "read · looks only"], ["ask", "ask · forwards approvals"], ["edit", "edit · native permissions"]] },
   muse: { key: "access", options: [["read", "read · looks only"], ["ask", "ask · forwards approvals"], ["edit", "edit · native permissions"]] },
+  dsh: { key: "access", options: [["read", "read · native read-only"], ["ask", "ask · stops at approval"], ["edit", "edit · requires native ceiling"]] },
 };
 /** The permission a job's saved settings give its next turn, named like the run's own permission. */
 function nextPermission(next) {
@@ -1570,7 +1575,7 @@ const T3_STATUS = { running: "working", queued: "queued", waiting: "waiting for 
 const t3Status = (p) => T3_STATUS[p.t3.status] || "unknown";
 const t3Chip = (p) => p && p.t3 ? '<span class="chip t3" title="' + esc("T3 Code chat · " + t3Status(p) + (p.t3.parentTitle ? " · subagent of " + p.t3.parentTitle : "")) + '">T3</span>' : "";
 /** A title that may end in the T3 badge: the title truncates, the badge stays visible. */
-const HARNESS = { claude: "Claude", codex: "Codex", opencode: "opencode", antigravity: "Antigravity", muse: "Muse" };
+const HARNESS = { claude: "Claude", codex: "Codex", opencode: "opencode", antigravity: "Antigravity", muse: "Muse", dsh: "DSH" };
 /** The harness badge (Claude, Codex, ...) every session shows; only known agents get one. */
 const harnessChip = (p) => p && Object.hasOwn(HARNESS, p.agent) ? '<span class="chip harness ' + p.agent + '" title="Runs on ' + HARNESS[p.agent] + '">' + HARNESS[p.agent] + "</span>" : "";
 /** A title with its badges (harness, then T3 when T3 hosts the chat): the title truncates, the badges stay visible. */
@@ -1861,7 +1866,7 @@ function projectSidebar(items) {
 /** One session inside a shared project: the agent is the label, the main one is marked, a secondary is quieter. */
 function sideMember(x) {
   const p = x.peer || {}, cur = x.name === route.session, main = !!p.projectMain;
-  const agent = { claude: "Claude", codex: "Codex", opencode: "opencode", antigravity: "Antigravity", muse: "Muse" }[p.agent] || p.agent || "session";
+  const agent = { claude: "Claude", codex: "Codex", opencode: "opencode", antigravity: "Antigravity", muse: "Muse", dsh: "DSH" }[p.agent] || p.agent || "session";
   const state = p.unavailable ? "unavailable" : p.activity || "connected";
   return '<div class="tree-sess member' + (main ? " main" : " secondary") + (cur ? " cur" : "") + (x.live ? "" : " ended") + '">' +
     '<a href="' + href(x.name) + '" title="' + esc(x.name + (p.cwd ? " · " + p.cwd : "")) + '"' + (cur ? ' aria-current="page"' : "") + ">" + dot(p.activity) +
@@ -2011,7 +2016,7 @@ function renderSession() {
       // T3 delegated chats have their own rows in the column below; the header lists the other subagent sessions.
       kidsBlock({ ...x, children: x.children.filter((c) => !(x.t3Kids || []).some((k) => k.peer === c)) }, true) + (!pcOf(x.name) ? '<div class="sess-actions">' +
         (p.projectGroup && p.projectMain ? '<span class="chip main-chip" title="Messages to the project reach this session first">Project main</span>' : "") +
-        '<button type="button" class="ghost sm" data-coordinator="' + esc(x.name) + '" data-unavailable="' + (p.unavailable ? "false" : "true") + '">' + (p.unavailable ? "Make available" : "Hand jobs to project") + "</button>" +
+        '<button type="button" class="ghost sm" title="Changes job supervision availability. This does not disconnect the session or silence inbox alerts." data-coordinator="' + esc(x.name) + '" data-unavailable="' + (p.unavailable ? "false" : "true") + '">' + (p.unavailable ? "Resume job supervision" : "Transfer supervision to project") + "</button>" +
         (p.projectGroup && !p.projectMain ? '<button type="button" class="ghost sm" data-project-main="' + esc(x.name) + '">Make project main</button>' : "") + "</div>" : "")
     : '<div class="head" style="display:flex;gap:12px;align-items:center">' + av("other") + '<div><div style="font-weight:650">' + esc(x.name) + '</div><div class="small muted">' +
       (x.name === "earlier runs" ? "Runs from before sessions were recorded, or from sessions in other folders." : "This session has ended. Its subagents are kept for reference.") + "</div></div></div>";
@@ -3759,6 +3764,8 @@ document.addEventListener("visibilitychange", () => {
 });
 if (document.visibilityState !== "hidden") openEvents();
 </script>
+${extensionSettingsScript()}
+${sessionParticipationScript()}
 </body>
 </html>
 `;

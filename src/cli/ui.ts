@@ -65,6 +65,8 @@ export type { RunSummary, DashboardPeer, StoredJobView } from "../core/dashboard
 import { dashboardError } from "../network/remote-dashboard.js";
 import { markRemoteDashboard } from "../network/dashboard-projection.js";
 import { readBodyText } from "../core/http-body.js";
+import { handleExtensionRequest } from "../extensions/http.js";
+import { handleSessionParticipation } from "./session-participation-api.js";
 import { dashboardRequestSchema, isDashboardReadPath, DASHBOARD_TIMEOUT_MS, type DashboardReadRequest, type DashboardReadResult } from "../network/dashboard-protocol.js";
 
 /**
@@ -359,6 +361,31 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       return res.end();
     }
     if (!tokensEqual(cookieSecret(req), activeSecret)) return send(res, 403, UI_RECOVERY_PAGE, "text/html; charset=utf-8");
+
+    if (url.pathname.startsWith("/api/extensions/")) {
+      if (req.headers.host !== `127.0.0.1:${req.socket.localPort}` || url.search) return send(res, 403, { error: "local_dashboard_required" });
+      if (req.method !== "GET" && req.method !== "POST") return send(res, 405, { error: "method_not_allowed" });
+      let body: Record<string, unknown> | undefined;
+      if (req.method === "POST") {
+        if (req.headers["x-agent-bridge"] !== "1" || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) return send(res, 403, { error: "dashboard_json_required" });
+        if (req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) return send(res, 403, { error: "local_dashboard_origin_required" });
+        try { body = await readJson(req); }
+        catch { return send(res, 400, { error: "invalid_json" }); }
+      }
+      // Resolve only this request's live registrations. Display names and native
+      // thread ancestors must not authorize another process's extension grant.
+      const live = await brokerPeers(opts.pipe, token, opts.log);
+      const resolveSession = (id: string): string | null => {
+        const matches = live.peers.filter(p => p.id === id && !p.host && !p.jobAgent && p.agent !== "other");
+        const peer = matches.length === 1 ? matches[0] : undefined;
+        return peer ? JSON.stringify([peer.id, peer.startedAt, peer.sessionId]) : null;
+      };
+      const result = url.pathname === "/api/extensions/participation"
+        ? await handleSessionParticipation(opts.home, req.method, body, live.peers, args => networkRequest("sessionParticipation", args))
+        : await handleExtensionRequest({ home: opts.home, method: req.method, path: url.pathname, body, resolveSession });
+      res.setHeader("cache-control", "no-store");
+      return send(res, result?.status ?? 404, result?.body ?? { error: "unknown_extension_route" });
+    }
 
     if (req.method === "GET" && url.pathname === "/api/mobile/status" && opts.mobileStatus) {
       if (req.headers.host !== `127.0.0.1:${req.socket.localPort}` || url.search) return send(res, 403, { code: "desktop_origin" });
