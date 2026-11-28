@@ -44,8 +44,12 @@ import type { HistorySearch, HistoryResult } from "./history.js";
 import type { TransferStarted } from "../network/transfers.js";
 import type { DecideArgs, DecisionsArgs, OwnerDecision } from "./decisions.js";
 import { sameFrontend, type T3Binding } from "./t3-identity.js";
+import { cancelNativeSessionWaits, disconnectNativeSession, reconnectNativeSession, sessionParticipationAllows,
+  type NativeSessionIdentity, type ParticipationOptions } from "./session-participation.js";
 
 export interface BridgeNodeOptions {
+  /** Attested provider-native identity when known before registration. Never pass a peer id. */
+  nativeSessionId?: string;
   frontend?: T3Binding;
   pipePath: string;
   /** Shared secret (see token.ts). */
@@ -158,6 +162,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
   constructor(private readonly opts: BridgeNodeOptions) {
     super();
     this.id = opts.id ?? randomUUID();
+    this.sessionId = opts.nativeSessionId ?? null;
     this.currentName = opts.name;
     this.currentCwd = opts.cwd;
     this.autoWake = opts.autoWake;
@@ -263,6 +268,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
    * last wins. The server the session really uses takes its place back; the stale one, never called, stays out.
    */
   async reclaim(): Promise<void> {
+    this.assertParticipating();
     if (!this.replaced) return;
     this.replaced = false;
     this.retiredBy = undefined;
@@ -306,6 +312,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
    * node keeps retrying in the background (see scheduleReconnect) instead of staying disconnected.
    */
   ensureConnected(): Promise<void> {
+    try { this.assertParticipating(); } catch (error) { return Promise.reject(error); }
     if (isPluginCacheCwd(this.currentCwd)) return Promise.reject(new BridgeError("bad_request", "Project directory is still a plugin cache; waiting for the host's project directory."));
     if (this.isConnected) return Promise.resolve();
     this.electing ??= this.elect()
@@ -331,7 +338,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
    * the incompatible broker may exit (e.g. after an update) and this node then takes over.
    */
   private scheduleReconnect(delayMs: number): void {
-    if (this.stopping || this.reconnectTimer) return;
+    if (this.stopping || this.reconnectTimer || !this.participating) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (this.stopping || this.isConnected) return;
@@ -500,6 +507,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
   }
 
   private async adopt(client: BridgeClient): Promise<void> {
+    try { this.assertParticipating(); } catch (error) { client.close(); throw error; }
     client.on("event", (ev, data) => this.onEvent(ev, data));
     let brokerVersion: string | undefined;
     // Read presence before hello can trigger writes in a newer broker.
@@ -510,6 +518,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
     } catch (error) { client.close(); throw error; }
     const agentStartedAt = this.opts.jobAgent ? null : await parentProcessIdentity();
     const args = this.helloArgs();
+    try { this.assertParticipating(); } catch (error) { client.close(); throw error; }
     // Older brokers publish hello capabilities directly to their observers,
     // which then rewrite each foreign PID record using their legacy shape.
     // Our own explicit record already protects upgrades before registration.
@@ -555,6 +564,11 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
 
   private afterHello(client: BridgeClient, hello: { name: string; brokerPid: number; sessionId?: string | null }): void {
     if (this.stopping) { client.close(); return; }
+    if (!this.sessionId && hello.sessionId) {
+      this.sessionId = hello.sessionId;
+      this.restoreReadState(`session:${this.sessionId}`);
+    }
+    if (!this.participating) { client.close(); throw new BridgeError("unauthorized", "Session explicitly disconnected."); }
     // Any authenticated registration settles creation, including an ambiguous attempt: a broker is serving, so
     // after a later loss (crash, idle exit, handover) discovery may demand-start again.
     this.daemonLaunch = undefined;
@@ -562,10 +576,6 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
     this.client = client;
     this.currentName = hello.name;
     this.recordOwnStorePeer();
-    if (!this.sessionId && hello.sessionId) {
-      this.sessionId = hello.sessionId;
-      this.restoreReadState(`session:${this.sessionId}`);
-    }
     this.restoreReadState(`name:${this.currentName}`);
     this.reconnectDelay = RECONNECT_BACKOFF_MIN_MS;
     client.once("close", () => this.onClose(client));
@@ -591,6 +601,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
   }
 
   private onEvent(ev: string, data: unknown): void {
+    if (!this.participating) return;
     if (ev === "mail_retracted") {
       for (const id of (data as { ids: string[] }).ids) this.inbox.delete(id);
     } else if (ev === "shared_job_control") {
@@ -1036,6 +1047,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
 
   /** Locally buffered unread messages, oldest first. */
   unread(): BridgeMessage[] {
+    if (!this.participating) return [];
     return [...this.inbox.values()].sort((a, b) => a.createdAt - b.createdAt);
   }
 
@@ -1046,7 +1058,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
   }
 
   private async readPending(): Promise<void> {
-    if (!this.isConnected) return;
+    if (!this.isConnected || !this.participating) return;
     await Promise.all(this.pendingAcks);
     if (this.unflushedAcks.size) {
       const ids = [...this.unflushedAcks];
@@ -1077,6 +1089,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
   }
 
   get(id: string): BridgeMessage | undefined {
+    if (!this.participating) return undefined;
     return this.inbox.get(id);
   }
 
@@ -1085,6 +1098,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
    * background subagent. It is handled exactly like a peer message (hooks, wait_for_message, channel).
    */
   deliverLocal(m: BridgeMessage): void {
+    if (!this.participating) return;
     try { if (this.opts.dbPath !== ":memory:") recordLocalResult(dirname(this.opts.dbPath), m); }
     catch (err) { this.log.warn("could not retain local result receipt", { id: m.id, err: String(err) }); }
     this.onEvent("message", m);
@@ -1092,6 +1106,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
 
   /** Mark messages consumed locally and on the broker. */
   markRead(ids: string[]): void {
+    if (!this.participating) return;
     const real = ids.filter((id) => this.inbox.has(id));
     if (!real.length) return;
     this.readJournal.append(`name:${this.currentName}`, real);
@@ -1114,9 +1129,9 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
     this.replyWaitMatch = replyWaitMatches;
   }
 
-  isNotificationAwaited(m: BridgeMessage): boolean { return this.notificationMatch(m); }
+  isNotificationAwaited(m: BridgeMessage): boolean { return this.participating && this.notificationMatch(m); }
   /** AB-494: an armed notify wait scoped to replies to one message (reply_to) matches this message. */
-  isReplyWaitAwaited(m: BridgeMessage): boolean { return this.replyWaitMatch(m); }
+  isReplyWaitAwaited(m: BridgeMessage): boolean { return this.participating && this.replyWaitMatch(m); }
   notificationWaitsChanged(): void { this.emit("notification_waits_changed"); }
 
   private restoreReadState(identity: string): void {
@@ -1150,7 +1165,7 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
 
   /** Resolves with the next unread message (possibly one already waiting), or null on timeout. */
   waitForMessage(timeoutMs: number, predicate: (m: BridgeMessage) => boolean = () => true, signal?: AbortSignal): Promise<BridgeMessage | null> {
-    if (signal?.aborted) return Promise.resolve(null);
+    if (signal?.aborted || !this.participating) return Promise.resolve(null);
     const existing = this.unread().find(predicate);
     if (existing) return Promise.resolve(existing);
     return new Promise((resolve) => {
@@ -1178,13 +1193,51 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
   }
 
   async setSessionId(sessionId: string | null): Promise<void> {
+    // An opted-out node cannot escape its tombstone by clearing or changing identity through a hook.
+    if (!this.participating && sessionId !== this.sessionId) throw new BridgeError("unauthorized", "Session explicitly disconnected; reconnect it first.");
     if (sessionId === this.sessionId) return;
     this.sessionId = sessionId;
+    if (!this.participating) { await this.disconnectSession(); return; }
     // The broker may hand us the name of an older server of this session that we replace.
     if (this.isConnected) this.currentName = (await this.updatePeer({ sessionId })).name;
     this.recordOwnStorePeer();
     if (sessionId) this.restoreReadState(`session:${sessionId}`);
     this.notificationWaitsChanged();
+  }
+
+  get nativeSessionIdentity(): NativeSessionIdentity | null {
+    return this.sessionId ? { agent: this.opts.agent, nativeSessionId: this.sessionId } : null;
+  }
+  get participating(): boolean {
+    // Bootstrap registration may precede the native id. Learning it rechecks durable consent before updatePeer.
+    if (!this.nativeSessionIdentity) return true;
+    return this.opts.dbPath === ":memory:" ? !this.participationDisconnected :
+      sessionParticipationAllows(dirname(this.opts.dbPath), this.nativeSessionIdentity);
+  }
+  private participationDisconnected = false;
+  private assertParticipating(): void {
+    if (!this.participating) throw new BridgeError("unauthorized", "Session explicitly disconnected; explicit reconnect required.");
+  }
+  /** Persist opt-out before closing only this registration. Preserve broker/listener and other sessions. */
+  async disconnectSession(): Promise<void> {
+    const identity = this.nativeSessionIdentity;
+    if (!identity) throw new BridgeError("bad_request", "Native session identity is required to disconnect.");
+    if (this.opts.dbPath !== ":memory:") disconnectNativeSession(dirname(this.opts.dbPath), identity);
+    this.participationDisconnected = true;
+    this.inbox.clear();
+    // stop(false) emits stopped, cancelling local blocking waits, but does not stop the shared broker.
+    try {
+      if (this.opts.dbPath !== ":memory:") cancelNativeSessionWaits(dirname(this.opts.dbPath), identity, this.name);
+    } finally { await this.stop(false); }
+  }
+  /** Director must expose this only as an explicit authenticated user action, never in hook/tool recovery. */
+  async reconnectSession(choices: Partial<ParticipationOptions> = {}): Promise<void> {
+    const identity = this.nativeSessionIdentity;
+    if (!identity) throw new BridgeError("bad_request", "Native session identity is required to reconnect.");
+    if (this.opts.dbPath !== ":memory:") reconnectNativeSession(dirname(this.opts.dbPath), identity, choices);
+    this.participationDisconnected = false;
+    this.stopping = false;
+    await this.start();
   }
 
   /** Report busy/idle to the broker so peers can see who is free. Only changes are sent. */
