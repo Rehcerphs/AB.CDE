@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../src/core/config.js";
 import { HOOK_BUDGET_MS } from "../src/core/constants.js";
@@ -7,6 +10,7 @@ import type { BridgeNode } from "../src/core/node.js";
 import type { LinkMessage } from "../src/core/parent-link.js";
 import type { BridgeMessage } from "../src/core/protocol.js";
 import { CodexWaker } from "../src/mcp/codex-wake.js";
+import { InboxAlertPolicy, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
 import { buildHookResponse, type HookInput } from "../src/mcp/hooks.js";
 import type { ServerContext } from "../src/mcp/server.js";
 
@@ -79,7 +83,10 @@ describe("flagged native children of delegated jobs", () => {
 });
 
 // Real hook and waker; only broker/storage and the CLI queue transport are doubles.
-// No database, installed CLI, or live session is used by this fixture.
+// Alert policy uses an isolated durable ledger. No installed CLI or live session.
+let fixtureHome: string;
+let fixtureNumber = 0;
+const fixtureWakers: CodexWaker[] = [];
 function fixture(agent: ServerContext["agent"] = "codex") {
   const node = Object.assign(new EventEmitter(), {
     name: "codex-main", id: "main-id", cwd: process.cwd(), currentSessionId: "main-thread",
@@ -93,7 +100,12 @@ function fixture(agent: ServerContext["agent"] = "codex") {
     isNotificationAwaited: () => false, isAwaitedReply: () => false,
   });
   const cfg = { ...DEFAULT_CONFIG, wakeOnDirect: true, lingerSec: 0 };
-  const waker = new CodexWaker(node as unknown as BridgeNode, cfg, nullLogger, { debounceMs: 10, queueTimeoutMs: 100 });
+  // Explicit fixture consent: hook/activity tests must not bypass the session alert gate.
+  const waker = new CodexWaker(node as unknown as BridgeNode, cfg, nullLogger, { debounceMs: 10, queueTimeoutMs: 100 }, {
+    policy: new InboxAlertPolicy(join(fixtureHome, String(fixtureNumber++))),
+    sessionId: () => inboxAlertSessionKey("codex", "main-thread"), settings: () => ({ enabled: true }),
+  });
+  fixtureWakers.push(waker);
   waker.setThreadId("main-thread");
   waker.setActivity("busy");
   const activity = vi.fn((state: "busy" | "idle") => { node.activity = state; waker.setActivity(state); });
@@ -114,8 +126,14 @@ function fixture(agent: ServerContext["agent"] = "codex") {
   return { node, ctx, activity, arrive };
 }
 
-beforeEach(() => { vi.useFakeTimers(); queue.mockReset().mockResolvedValue({ code: 0, stdout: "", stderr: "" }); });
-afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+beforeEach(() => {
+  fixtureHome = mkdtempSync(join(tmpdir(), "ab-hook-alerts-"));
+  vi.useFakeTimers(); queue.mockReset().mockResolvedValue({ code: 0, stdout: "", stderr: "" });
+});
+afterEach(() => {
+  for (const waker of fixtureWakers.splice(0)) waker.stop();
+  vi.clearAllTimers(); vi.useRealTimers(); rmSync(fixtureHome, { recursive: true, force: true });
+});
 
 describe.each(["codex", "claude"] as const)("%s main hook activity ownership (AB-269)", (agent) => {
   it.each(["prepare", "launchKnown", "setSessionId", "ensureConnected", "refreshPending"] as const)(

@@ -88,6 +88,7 @@ export async function readModels(agent: CodingAgent, cfg: BridgeConfig, cwd: str
 }
 
 export async function describeModels(agent: CodingAgent, cfg: BridgeConfig, cwd: string, log: Logger, query = ""): Promise<string[]> {
+  if (agent === "dsh") return ["DSH uses its native profile model and effort. Headless model listing and overrides are unsupported; no provider is queried."];
   const q = query.trim().toLowerCase();
   const match = (...s: (string | null | undefined)[]) => !q || s.some((x) => x?.toLowerCase().includes(q));
   const effortDefault = cfg.effort[agent] ?? defaultEffort(agent, null);

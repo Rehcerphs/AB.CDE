@@ -369,6 +369,8 @@ export function runProcess(opts: {
 }
 
 export interface DelegateRequest {
+  /** Authenticated originating Bridge peer id; never accepted from public spawn arguments. */
+  originSessionId?: string;
   /** Claude-only native MCP exposure; other targets keep their existing approval routing. */
   claudeAllowTools?: readonly string[];
   /**

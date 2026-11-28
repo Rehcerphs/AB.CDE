@@ -12,11 +12,14 @@ import { readStore } from "../src/mcp/jobs.js";
 import { makeEnv, until, type TestEnv } from "./helpers.js";
 import { codexHost } from "./helpers.js";
 import type { BridgeNode } from "../src/core/node.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 
 let env: TestEnv, source: BridgeNode, target: BridgeNode;
 const clients: Client[] = [], releases: (() => void)[] = [];
 beforeEach(async () => {
   env = makeEnv(); source = env.node("claude-source"); target = env.node("codex-target", "codex");
+  await target.setSessionId("target-session");
+  saveSessionParticipation(env.home, { agent: "codex", nativeSessionId: "target-session" }, { acceptingJobs: true });
   await source.start(); await target.start();
 });
 afterEach(async () => {

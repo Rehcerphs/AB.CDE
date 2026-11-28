@@ -4,6 +4,7 @@ import { ENV } from "../core/constants.js";
 import type { Logger } from "../core/logger.js";
 import type { BridgeNode } from "../core/node.js";
 import { AGENT_KINDS, BROADCAST, isQuietMessage, type BridgeMessage } from "../core/protocol.js";
+import { inboxAlertSessionKey, type InboxAlertDecision, type SessionInboxAlerts } from "../core/inbox-alert-policy.js";
 
 /** Collect bursts of messages into one wake-up. */
 export const WAKE_DEBOUNCE_MS = 1_500;
@@ -29,22 +30,44 @@ export class CodexWaker {
   /** Bumped on every activity report, so a finishing wake-up can tell whether hooks reported since it began. */
   private reports = 0;
   private arrivals = 0;
+  private stopped = false;
+  private readonly messageListener = (m: BridgeMessage) => this.onMessage(m);
+  private readonly waitsListener = () => { if (this.idleWithMail()) this.schedule(); };
 
   constructor(
     private readonly node: BridgeNode,
     private readonly cfg: BridgeConfig,
     private readonly log: Logger,
     private readonly timings = { debounceMs: WAKE_DEBOUNCE_MS, queueTimeoutMs: QUEUE_TIMEOUT_MS },
+    private readonly alerts?: SessionInboxAlerts,
   ) {
-    node.on("message", (m) => this.onMessage(m));
-    node.on("notification_waits_changed", () => { if (this.idleWithMail()) this.schedule(); });
+    node.on("message", this.messageListener);
+    node.on("notification_waits_changed", this.waitsListener);
   }
 
   setThreadId(id: string | null): void {
+    if (!id) { this.threadId = null; this.refreshAlerts(); return; }
     if (id && id !== this.threadId) {
       this.threadId = id;
       this.log.debug("codex thread id learned", { threadId: id });
+      this.refreshAlerts();
     }
+  }
+
+  /** Participation owner calls after opt-in/out/disconnect or confirmed manual consumption. */
+  refreshAlerts(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.idleWithMail()) this.schedule();
+  }
+
+  /** Removes this waker's listeners/timer only; never interrupts another session or native turn. */
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.node.off("message", this.messageListener);
+    this.node.off("notification_waits_changed", this.waitsListener);
   }
 
   setActivity(state: Activity): void {
@@ -53,12 +76,27 @@ export class CodexWaker {
     if (state === "idle" && this.hasWakeableMail()) this.schedule();
   }
 
-  private hasWakeableMail(): boolean {
-    return this.node.unread().some((m) => m.hop < this.cfg.maxHops && !isQuietMessage(m) &&
+  private wakeableMail(): BridgeMessage[] {
+    return this.node.unread().filter((m) => m.hop < this.cfg.maxHops && !isQuietMessage(m) &&
       (this.node.autoWakeEnabled || (m.from.id.startsWith("job:") && m.conversationId.endsWith(":fallback")) ||
         (!m.conversationId.endsWith(":note") && (this.node.isNotificationAwaited(m) ||
         (this.cfg.wakeOnDirect && (m.to === BROADCAST || (!(AGENT_KINDS as readonly string[]).includes(m.to) &&
           (m.to === this.node.name || m.to === this.node.id || m.recipient === this.node.name))))))));
+  }
+
+  private alertDecision(reserve = false): InboxAlertDecision {
+    if (this.stopped || !this.alerts) return { allowed: false, reason: "disabled" };
+    try {
+      const { policy, sessionId, settings } = this.alerts;
+      const key = sessionId();
+      if (!key || key !== inboxAlertSessionKey("codex", this.threadId)) return { allowed: false, reason: "identity" };
+      return policy[reserve ? "reserve" : "inspect"](key, this.wakeableMail(), settings());
+    } catch { return { allowed: false, reason: "storage" }; }
+  }
+
+  private hasWakeableMail(): boolean {
+    const decision = this.alertDecision();
+    return decision.allowed || decision.reason === "cooldown";
   }
 
   private idleWithMail(): boolean {
@@ -76,11 +114,17 @@ export class CodexWaker {
   }
 
   private schedule(): void {
-    if (this.timer || this.inFlight) return;
+    if (this.stopped || this.timer || this.inFlight || !this.threadId) return;
+    const decision = this.alertDecision();
+    if (!decision.allowed && decision.reason !== "cooldown") return;
+    // Clock rollback can put a persisted deadline beyond Node's timer range. Never let
+    // setTimeout overflow to 1ms and create a new policy-check loop.
+    const delay = Math.min(2_147_483_647, decision.allowed ? this.timings.debounceMs :
+      Math.max(this.timings.debounceMs, (decision.retryAt ?? Date.now()) - Date.now()));
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.wake();
-    }, this.timings.debounceMs);
+    }, delay);
     this.timer.unref();
   }
 
@@ -88,6 +132,13 @@ export class CodexWaker {
     if (!this.idleWithMail()) return;
     if (!this.threadId) {
       this.log.warn("cannot auto-wake codex: thread id unknown until the session makes its first agent-bridge call");
+      return;
+    }
+    // Persist IDs and charge the unanswered/window budget BEFORE touching the queue transport.
+    // A failed/unknown queue outcome is still an attempt, never permission to retry these IDs.
+    const decision = this.alertDecision(true);
+    if (!decision.allowed) {
+      if (decision.reason === "cooldown") this.schedule();
       return;
     }
     this.inFlight = true;
@@ -125,8 +176,8 @@ export class CodexWaker {
       // strands every later message even after the native turn ends. A new arrival may queue again;
       // this does not retry existing mail, and an explicit busy report still wins.
       if (this.reports === reportsAtStart) this.state = "idle";
-      // An idle report during the call could not schedule (inFlight); catch up on mail it left behind.
-      // Without such a report nothing is retried, so a failing `codex queue` does not loop.
+      // Catch up only on fresh IDs. The durable guard rejects this attempt's IDs even when
+      // idle hooks fired while the queue call ran, or its delivery outcome is unknown.
       if ((this.reports !== reportsAtStart || this.arrivals !== arrivalsAtStart) && this.idleWithMail()) this.schedule();
     }
   }

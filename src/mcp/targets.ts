@@ -9,10 +9,11 @@ import { delegateToOpencodeServed } from "../core/opencode-served.js";
 import { delegateToCodexAppServer } from "../core/codex-appserver.js";
 import { codexEnvironmentNote } from "../core/codex-env.js";
 import type { UsageProbe } from "../core/usage.js";
+import { delegateToDsh } from "../core/dsh.js";
 
 /** Use precisely the executable and requested/default model used by this target. */
 export function usageProbeFor(target: CodingAgent, cfg: BridgeConfig, context: Pick<UsageProbe, "cwd" | "home" | "log">, model?: string): UsageProbe {
-  const bins: Record<CodingAgent, string> = { codex: cfg.codexBin, claude: cfg.claudeBin, opencode: cfg.opencodeBin, antigravity: cfg.antigravityBin, muse: cfg.museBin };
+  const bins: Record<CodingAgent, string> = { codex: cfg.codexBin, claude: cfg.claudeBin, opencode: cfg.opencodeBin, antigravity: cfg.antigravityBin, muse: cfg.museBin, dsh: cfg.dshBin };
   return { ...context, agent: target, bin: bins[target], model: model ?? DELEGATION_TARGETS[target].defaultModel(cfg) };
 }
 
@@ -105,6 +106,16 @@ export function opencodeEditAsks(base: Pick<DelegateRequest, "approve" | "canApp
 
 /** How to run each coding agent headlessly. Adding an agent means adding one entry here. */
 export const DELEGATION_TARGETS: Record<CodingAgent, DelegationTarget> = {
+  dsh: {
+    title: "DeepSeek Harness (DSH)",
+    modelExample: "native profile only; overrides unsupported",
+    effortExample: "native profile only; overrides unsupported",
+    defaultModel: () => null,
+    schema: {},
+    permissionNote: () => "Requires extensions.enabled.dsh AND explicit originating-session opt-in; new sessions are disabled. Native headless profile, current workspace only. read/ask use read-only; edit requires native DSH_PERMISSION_MODE=workspace-write. Approvals stop (never auto-approved). Live steering/hooks and new-session discovery are unsupported.",
+    permission: (_cfg, a) => a.access === "edit" ? "workspace-write" : "read-only",
+    run: (cfg, base, a) => delegateToDsh({ ...base, bin: cfg.dshBin, access: a.access }),
+  },
   antigravity: {
     title: "Google Antigravity CLI (agy)",
     modelExample: 'a slug from agy models, e.g. "gemini-3.8-flash-low"',

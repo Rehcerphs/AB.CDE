@@ -19,11 +19,11 @@ import type { TransferProgress, TransferStarted } from "../network/transfers.js"
 import type { DecideArgs, DecisionsArgs, OwnerDecision } from "./decisions.js";
 import type { T3Binding } from "./t3-identity.js";
 
-export type AgentKind = "claude" | "codex" | "opencode" | "antigravity" | "muse" | "other";
-export const AGENT_KINDS: readonly AgentKind[] = ["claude", "codex", "opencode", "antigravity", "muse", "other"];
+export type AgentKind = "claude" | "codex" | "opencode" | "antigravity" | "muse" | "dsh" | "other";
+export const AGENT_KINDS: readonly AgentKind[] = ["claude", "codex", "opencode", "antigravity", "muse", "dsh", "other"];
 /** Agents that agent-bridge can run headlessly (delegation / subagents). */
 export type CodingAgent = Exclude<AgentKind, "other">;
-export const CODING_AGENTS: readonly CodingAgent[] = ["claude", "codex", "opencode", "antigravity", "muse"];
+export const CODING_AGENTS: readonly CodingAgent[] = ["claude", "codex", "opencode", "antigravity", "muse", "dsh"];
 
 /** Broadcast target. */
 export const BROADCAST = "*";
@@ -304,6 +304,7 @@ export interface RequestMap {
   /** Slim, frame-bounded pages for peers (AB-404); older brokers refuse it and callers fall back to projectJobs. */
   projectJobSummaries: [{ offset?: number; limit?: number }, import("./project-job-summary.js").ProjectJobSummaryPage];
   coordinatorAvailability: [{ name?: string; unavailable: boolean }, PeerInfo];
+  sessionParticipation: [{ peerId: string; action: "disconnect" | "options"; options?: Partial<import("./session-participation.js").ParticipationOptions> }, import("./session-participation.js").SessionParticipation];
   projectMain: [{ to: string }, PeerInfo];
   handoffSubagents: [import("./job-handoff.js").HandoffArgs, import("./job-handoff.js").HandoffReceipt];
   jobAuthority: [{ job: string }, import("../mcp/jobs.js").Job | null];

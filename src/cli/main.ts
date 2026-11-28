@@ -39,6 +39,17 @@ async function main(argv: string[]): Promise<number> {
     new BridgeNode({ pipePath: pipe, token: loadOrCreateToken(home), dbPath: resolveDbPath(home), daemon: brokerDaemon(), agent: "other", name: CLI_PEER_NAME, cwd: process.cwd(), autoWake: false, log });
 
   switch (command) {
+    case "guardian": {
+      const [action, path, ...extra] = rest;
+      if (!action || !path || extra.length || !["health", "run"].includes(action)) throw new Error("Usage: agent-bridge guardian health <state-path> | guardian run <config-path>");
+      const guardian = await import("./guardian.js");
+      if (action === "health") { out(JSON.stringify(await guardian.guardianHealthCommand(path))); return 0; }
+      const controller = new AbortController(), stop = () => controller.abort();
+      process.once("SIGINT", stop); process.once("SIGTERM", stop);
+      try { const state = await guardian.guardianRunCommand(home, path, controller.signal); out(JSON.stringify({ stopped: state.stopped, heartbeatAt: state.heartbeatAt, ticks: state.ticks })); }
+      finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); }
+      return 0;
+    }
     case "core": {
       if (rest.length !== 1 || rest[0] !== "status") throw new Error("Usage: agent-bridge core status. Safe restart/stop awaits the lifecycle prerequisite review.");
       let client: BridgeClient;

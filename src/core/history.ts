@@ -314,7 +314,7 @@ export class HistoryIndex {
   private rememberPeerAccepted(peer: Pick<PeerInfo, "id" | "name" | "sessionId"> & Partial<Pick<PeerInfo, "cwd" | "agent">>): void {
     if (this.peerSink) { this.lifecycleCallbackUnknown = true; this.lifecycleChanged(); this.peerSink(peer); return; }
     if (!peer.sessionId) return;
-    const job = /^(claude|codex|opencode|antigravity|muse)-job-/.test(peer.name) ? peer.name : null;
+    const job = /^(claude|codex|opencode|antigravity|muse|dsh)-job-/.test(peer.name) ? peer.name : null;
     for (const alias of [peer.id, peer.name, peer.sessionId]) this.rememberSession(alias, peer.sessionId, job);
     if (peer.cwd && peer.agent && this.statement(this.db, "SELECT name FROM sqlite_master WHERE name='conversation_bindings'").get()) {
       this.statement(this.db, `INSERT INTO conversation_bindings(session,agent,cwd,job) VALUES(?,?,?,?) ON CONFLICT(session,agent) DO UPDATE SET cwd=excluded.cwd,job=coalesce(excluded.job,conversation_bindings.job),pending=1`).run(peer.sessionId,peer.agent,peer.cwd,job);
@@ -356,7 +356,7 @@ export class HistoryIndex {
   }
   private message(row: Record<string, any>): void {
     const sessions = [row.from_id, row.from_name, row.recipient, row.to_target].filter((s): s is string => typeof s === "string");
-    const jobs = sessions.filter((s) => /^(claude|codex|opencode|antigravity|muse)-job-/.test(s));
+    const jobs = sessions.filter((s) => /^(claude|codex|opencode|antigravity|muse|dsh)-job-/.test(s));
     this.put({ id: `message:${row.id}`, kind: "message", agent: row.from_agent, at: Number(row.created_at), body: row.body,
       link: `/?message=${enc(row.id)}`, message: row.id, job: jobs[0] ?? null, run: null, session: row.from_id, cursor: null }, sessions, jobs);
   }
@@ -547,7 +547,7 @@ export class HistoryIndex {
     if ((entry.kind === "context" && name.endsWith(".jsonl")) || (entry.kind === "approval" && /^.*\.json(?:-.*)?$/.test(name) && (entry.path.includes("approvals") || /^.*approval/.test(name)))) {
       this.register({path,kind:entry.kind,agent:"other",session:null,cwd:"",child:null});
     } else if (entry.kind === "run" && /\.(?:log|json)(?:-\d+-[\w-]+)?$/.test(name)) {
-      this.register({ path, kind: "run", agent: /-(claude|codex|opencode|antigravity|muse)-/.exec(name)?.[1] ?? "other", session: null, cwd: "", child: null });
+      this.register({ path, kind: "run", agent: /-(claude|codex|opencode|antigravity|muse|dsh)-/.exec(name)?.[1] ?? "other", session: null, cwd: "", child: null });
     } else if (entry.kind === "transcript" && name.endsWith(".jsonl")) {
       if (entry.agent === "antigravity" && name !== "transcript.jsonl") return false;
       if (entry.agent === "muse" && name !== "session.jsonl") return false;
@@ -600,7 +600,7 @@ export class HistoryIndex {
     for (const row of rows) {
       const file = typeof row.file === "string" ? row.file : "";
       if (!RUN_FILE.test(file) || !safeFile(cold, file)) continue;
-      this.register({ path: file, kind: "run", agent: /-(claude|codex|opencode|antigravity|muse)-/.exec(String(row.key))?.[1] ?? "other", session: null, cwd: "", child: null });
+      this.register({ path: file, kind: "run", agent: /-(claude|codex|opencode|antigravity|muse|dsh)-/.exec(String(row.key))?.[1] ?? "other", session: null, cwd: "", child: null });
     }
     this.advance("packed-run-discovery", rows.length ? String(rows.at(-1)!.key) : "0");
     if (!rows.length) this.packedComplete = true;

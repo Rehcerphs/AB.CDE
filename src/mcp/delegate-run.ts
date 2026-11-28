@@ -1,4 +1,5 @@
 import { worktreeBaseReport, worktreeRoots } from "../core/worktree.js";
+import { assertDshEnabled } from "../core/dsh.js";
 import { randomUUID } from "node:crypto";
 import { appendContextEvent } from "../core/context-journal.js";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -30,6 +31,7 @@ import { approvalOrigin, denyPendingApprovals, jobSupervision, waitForApproval, 
 import { ApprovalReuse, approvalIdentity, approvalScope, isCommandRequest, isFileChangeRequest, jobCanSpawn, mcpCallEffect, readOnlyJob } from "./approval-reuse.js";
 import { DELEGATION_TARGETS, supportsAsk, usageProbeFor, type Access, type RelayWiring, type TargetArgs } from "./targets.js";
 import { checkUsagePreflight, confirmUsageAdmission, currentUsage, usageAdmissionText, usageRefused } from "../core/usage.js";
+import { checkDispatchBudget } from "../extensions/budget.js";
 import { JOB_SETTING_KEYS } from "./job-settings.js";
 import { prepareWorktreeContinuation, recordWorktreeOrigin } from "../core/job-close.js";
 import { invalidateWorktreePathProofWithRetry, worktreeLease } from "../core/worktree-state.js";
@@ -78,6 +80,8 @@ export interface JobSink {
 
 /** What a delegated run needs from the process that runs it (the session's MCP server or a job runner). */
 export interface RunContext {
+  /** Exact originating Bridge session, distinct from root ancestry or display names. */
+  originSessionId?: string;
   /** Release machine startup admission once the native CLI reports its session. */
   startupReady?: () => void;
   /** Agent kind of the session that started the run. */
@@ -144,7 +148,13 @@ export async function runDelegate(
   rc: RunContext, target: CodingAgent, a: DelegateArgs, signal: AbortSignal,
   onProgress: ((message: string) => void) | undefined, background: boolean, job?: Job,
 ): Promise<RunResult> {
-  try { return await runDelegateTurn(rc, target, a, signal, onProgress, background, job); }
+  try {
+    if (target === "dsh") {
+      if (a.host) throw new DelegateError("Remote DSH delegation cannot prove local originating-session consent", "failed");
+      await assertDshEnabled(rc.home, rc.originSessionId);
+    }
+    return await runDelegateTurn(rc, target, a, signal, onProgress, background, job);
+  }
   catch (error) {
     // Cover setup, root admission, continuation preparation and provider failures at one boundary.
     // Keep the original error object/code and cancellation state; required items are reported, never a new failure.
@@ -527,7 +537,8 @@ async function runDelegateInner(
       slotTimer.unref();
     }
     // Provider hiccups resume the same session; capacity retries back off on the selected model.
-    res = await retryTransient(
+    const runWithRetry: typeof retryTransient = target === "dsh" ? async (req, run) => run(req) : retryTransient;
+    res = await runWithRetry(
       {
         // With a live link the subagent can report how far it is (report_progress; shown in the dashboard).
         // A new session learns once that it reports back and leaves the handoff alone.
@@ -535,6 +546,7 @@ async function runDelegateInner(
           `(agent-bridge reporting: ${a.notes === "milestones" ? 'Send only milestone notes, using send(message_kind="note").' : a.notes === "blockers" ? 'Send only blockers requiring attention, using send(message_kind="question").' : 'No unsolicited progress notes. Final report only.'} Use report_progress for dashboard progress. Questions requiring a supervisor decision use send(message_kind="question"); replies to a live request and final reports still reach the supervisor.)`,
           checklistSection, linkRoot ? WORKTREE_LINK_HINT : null, link ? PROGRESS_HINT : null, link ? SIBLING_HINT : null, resourceSlotHint(cfg.resourceSlots, bundledCli())].filter(Boolean).join("\n\n"),
         title: (typeof job?.args?.title === "string" && job.args.title) || a.title,
+        originSessionId: rc.originSessionId,
         cwd: workdir,
         sessionId: a.session_id ?? null,
         timeoutSec: a.timeout_sec ?? (background ? MAX_JOB_TIMEOUT_SEC : DEFAULT_DELEGATE_TIMEOUT_SEC),
@@ -594,6 +606,8 @@ async function runDelegateInner(
             rc.jobs?.persist?.();
           }
           if (usage.type === "block") { usageWarning = ""; throw new Error(usageAdmissionText(usage)); }
+          const budget = await checkDispatchBudget(rc.home, rc.originSessionId, true);
+          if (!budget.allowed) throw new DelegateError(`Session budget hold: ${budget.reason}`, "failed");
           if (usage.type === "warn") usageWarning = usageAdmissionText(usage);
           if (job) { confirmUsageAdmission(job, (job.usagePendingControls ?? []).map(control => control.cid)); rc.jobs?.persist?.(); }
           onProgress?.("starting native CLI");

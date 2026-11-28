@@ -13,6 +13,12 @@ import { MuseHooks } from "./muse-hooks.js";
 import { restoreMuseContext } from "../core/muse-context.js";
 import { AntigravityHooks } from "./antigravity-hooks.js";
 import { museEnvSessionId } from "../core/muse.js";
+import { assertDshEnabled } from "../core/dsh.js";
+import { InboxAlertPolicy, inboxAlertSessionKey, claimInboxMessages, type SessionInboxAlerts } from "../core/inbox-alert-policy.js";
+import { readSessionParticipation, saveSessionParticipation } from "../core/session-participation.js";
+import { revokeSessionExtensions } from "../extensions/sessions.js";
+import { checkDispatchBudget } from "../extensions/budget.js";
+import { AntigravityWaker } from "./antigravity-wake.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -115,6 +121,7 @@ export function channelPusher(ctx: ServerContext, enabled: () => boolean,
     if (!shouldWakeClaudeMessage(node, cfg, m)) return;
     if (oversizedMessageNoted(ctx, m.id)) return;
     if (!node.get(m.id) || inFlight.has(m.id)) return;
+    if (!claimInboxMessages(ctx.inboxAlerts, [m]).length) return;
     inFlight.add(m.id);
     const tooLarge = !fitsMcpResult(m.body);
     const content = tooLarge ? unshownMessageNotes([m], 0, (id) => `inbox(id="${id}", offset=0)`).join("\n") : m.body;
@@ -281,6 +288,9 @@ function describeError(err: unknown): string {
 
 /** Everything the tool and hook handlers share. */
 export interface ServerContext {
+    /** Shared deterministic notification admission, bound to the native session. */
+    inboxAlerts?: SessionInboxAlerts;
+    refreshAlerts?: () => void;
   t3Host?: T3Host;
   /** AB-483: an ordinary chat inside the T3 Code app (no injected transport); selects the reduced tool set. */
   nativeT3?: boolean;
@@ -474,7 +484,16 @@ export async function startServer(argv: string[] = process.argv.slice(2)): Promi
   let launchInspected: () => void = () => {};
   const launchKnown = new Promise<void>((r) => (launchInspected = r));
   const ctx: ServerContext = { agent, cfg, node, log, home, t3Host, nativeT3, cwd: () => node?.cwd ?? cwd, channelActive: () => channel, parent: delegated ? parentFromEnv() : null, launchKnown };
-  const t3Waker = t3Host && node ? new T3Waker(t3Host, node, cfg, log.child("t3-wake"), 1500, home) : undefined;
+  if (node) ctx.inboxAlerts = {
+    policy: new InboxAlertPolicy(home),
+    sessionId: () => inboxAlertSessionKey(agent, node.currentSessionId),
+    settings: () => {
+      const identity = node.nativeSessionIdentity;
+      const state = identity ? readSessionParticipation(home, identity) : null;
+      return { enabled: Boolean(state?.connected && state.inboxAlerts && state.automaticHandling) };
+    },
+  };
+  const t3Waker = t3Host && node ? new T3Waker(t3Host, node, cfg, log.child("t3-wake"), 1500, home, ctx.inboxAlerts) : undefined;
   if (t3Host && node) await node.setWakePolicy(cfg.wakeOnDirect, true, cfg.maxHops);
   if (!node && ctx.parent && process.env[PARENT_JOB_ENV] && process.env[ROOT_SESSION_ENV]) {
     const parentJob = process.env[PARENT_JOB_ENV]!;
@@ -522,7 +541,13 @@ export async function startServer(argv: string[] = process.argv.slice(2)): Promi
   }
   if (agent === "codex" && node) {
     ctx.admitCodex = codexMainThreadAdmission();
-    const waker = t3Host ? undefined : new CodexWaker(node, cfg, log.child("wake"));
+    const wakeAlerts = ctx.inboxAlerts && { ...ctx.inboxAlerts, settings: () => {
+      const state = node.nativeSessionIdentity && readSessionParticipation(home, node.nativeSessionIdentity);
+      return { ...ctx.inboxAlerts!.settings(), enabled: Boolean(state?.connected && state.inboxAlerts && state.automaticHandling) };
+    } };
+    const waker = t3Host ? undefined : new CodexWaker(node, cfg, log.child("wake"), undefined, wakeAlerts);
+    ctx.refreshAlerts = () => waker?.refreshAlerts();
+    node.on("stopped", () => waker?.refreshAlerts());
     ctx.activity = (s) => {
       node.setActivity(s);
       waker?.setActivity(s);
@@ -541,6 +566,13 @@ export async function startServer(argv: string[] = process.argv.slice(2)): Promi
       if (sandbox) log.debug("sandbox state meta received", { sandboxCwd: sandbox.sandboxCwd, resolved: dir });
       if (dir) await ctx.learnCwd?.(dir);
     };
+  }
+
+  if (agent === "antigravity" && node && ctx.inboxAlerts) {
+    const waker = new AntigravityWaker(node, cfg, home, log.child("antigravity-wake"), ctx.inboxAlerts);
+    ctx.activity = state => { node.setActivity(state); waker.setActivity(state); };
+    ctx.refreshAlerts = () => waker.refreshAlerts();
+    node.on("stopped", () => waker.refreshAlerts());
   }
 
   const mcp = new McpServer(
@@ -568,6 +600,8 @@ export async function startServer(argv: string[] = process.argv.slice(2)): Promi
     // The opencode plugin is our MCP client; tell it about new mail so it can wake or feed the session.
     node.on("message", (m) => {
       if (isQuietMessage(m)) return;
+      const alerts = ctx.inboxAlerts;
+      if (!alerts?.policy.reserve(alerts.sessionId(), [m], alerts.settings()).allowed) return;
       mcp.server
         .notification({ method: OPENCODE_NOTIFICATION, params: { message_id: m.id, from: m.from.name, hop: m.hop } })
         .catch((err) => log.debug("opencode notification failed", { err: (err as Error).message }));
@@ -588,7 +622,7 @@ export async function startServer(argv: string[] = process.argv.slice(2)): Promi
     } : undefined;
     if (nativeT3) log.info("T3 Code chat", { t3Delivery: Boolean(t3Delivery) });
     rewake = new RewakeEndpoint(home, node, shouldWake, log.child("rewake"), (event) => reportModActivity(ctx, event), ctx.claudeMailScopes,
-      { noted: (id) => oversizedMessageNoted(ctx, id), note: (ids) => noteOversizedMessages(ctx, ids) }, undefined, t3Delivery);
+      { noted: (id) => oversizedMessageNoted(ctx, id), note: (ids) => noteOversizedMessages(ctx, ids) }, undefined, t3Delivery, undefined, ctx.inboxAlerts);
     try {
       await rewake.start();
       ctx.rewakeAvailable = true;
@@ -1572,13 +1606,22 @@ export function registerTools(mcp: McpServer, ctx: ServerContext, targets: Codin
         const message = n.unread().find((m) => m.id === a.id);
         if (!message) return noUnreadMessage(a.id);
         const page = readMessagePage(message, a.offset, consume, pageCall);
-        if (page.complete) n.markRead([message.id]);
+        if (page.complete) {
+          n.markRead([message.id]);
+          if (ctx.userTurn === true && ctx.inboxAlerts?.policy instanceof InboxAlertPolicy) ctx.inboxAlerts.policy.recordManualConsumption(ctx.inboxAlerts.sessionId(), [message.id]);
+          ctx.refreshAlerts?.();
+        }
         return text(page.text);
       }
       const pending = n.unread().filter((m) => !completionAwaitingReceipt(ctx, m.id) && ((a.include_quiet ?? a.mark_read === false) || !isQuietMessage(m))).slice(0, a.limit ?? HOOK_MAX_MESSAGES);
       const children = await nativeChildSummary(n);
       const selection = selectForDelivery(pending, render(children), formatMessage);
-      if (consume && selection.shown.length) n.markRead(selection.shown.map((m) => m.id));
+      if (consume && selection.shown.length) {
+        const ids = selection.shown.map(m => m.id);
+        n.markRead(ids);
+        if (ctx.userTurn === true && ctx.inboxAlerts?.policy instanceof InboxAlertPolicy) ctx.inboxAlerts.policy.recordManualConsumption(ctx.inboxAlerts.sessionId(), ids);
+        ctx.refreshAlerts?.();
+      }
       noteOversizedMessages(ctx, selection.oversized.map((m) => m.id));
       return text(render(children)(selection.shown, selection.oversized, selection.deferred));
     }),
@@ -1728,7 +1771,27 @@ export function registerTools(mcp: McpServer, ctx: ServerContext, targets: Codin
     }),
   );
 
+  register("session_participation", {
+    title: "Session connection and alerts",
+    description: "Inspect or explicitly change this native session's Bridge participation. Disconnect unregisters this session, cancels its owned waits and blocks hook re-enrollment. Reconnect is an explicit user action. Optional job acceptance, automatic handling and inbox alerts start off. This does not stop the shared server or native Codex subagents.",
+    inputSchema: { action: z.enum(["get", "options", "disconnect", "reconnect"]),
+      options: z.object({ acceptingJobs: z.boolean().optional(), automaticHandling: z.boolean().optional(), inboxAlerts: z.boolean().optional(), wakeMode: z.enum(["notice", "direct"]).optional() }).strict().optional() },
+  }, guarded("session_participation", async (a: { action: "get" | "options" | "disconnect" | "reconnect"; options?: { acceptingJobs?: boolean; automaticHandling?: boolean; inboxAlerts?: boolean; wakeMode?: "notice" | "direct" } }) => {
+    const n = requireNode(), identity = n.nativeSessionIdentity;
+    if (!identity) return text("Native session identity is unavailable; no participation change made.", true);
+    if (a.action === "disconnect") { revokeSessionExtensions(home, n.id); await n.disconnectSession(); }
+    else if (a.action === "reconnect") await n.reconnectSession(a.options);
+    else if (a.action === "options") {
+      const before = readSessionParticipation(home, identity);
+      const after = saveSessionParticipation(home, identity, a.options ?? {});
+      if (!before.inboxAlerts && after.inboxAlerts) new InboxAlertPolicy(home).resetUnanswered(inboxAlertSessionKey(identity.agent, identity.nativeSessionId));
+    }
+    ctx.refreshAlerts?.();
+    return text(JSON.stringify({ ...readSessionParticipation(home, identity), registered: n.isConnected, identity }));
+  }));
+
   const rc: RunContext = {
+    originSessionId: node?.id,
     agent: ctx.agent,
     cfg,
     home: ctx.home,
@@ -1853,8 +1916,12 @@ export function registerTools(mcp: McpServer, ctx: ServerContext, targets: Codin
      */
     const background = (args: (job: Job) => DelegateArgs, base: DelegateArgs): Run =>
       Object.assign((signal: AbortSignal, onProgress: (message: string) => void, job: Job) => run(args(job), signal, onProgress, true, job), {
-        hosted: (job: Job, admission: import("./jobs.js").HostedAdmission) => {
+        hosted: async (job: Job, admission: import("./jobs.js").HostedAdmission) => {
           const a = args(job);
+          if (target === "dsh") {
+            if (a.host) throw new Error("Remote DSH delegation cannot prove originating-session consent");
+            await assertDshEnabled(ctx.home, node?.id);
+          }
           if (!ctx.runners || (a.access === "ask" && !a.host)) return null;
           return ctx.runners.startAsync(job, { target, args: a, base, owner: node?.name ?? ctx.agent, byAgent: ctx.agent, cwd: ctx.cwd(), cfg }, admission);
         },
@@ -1873,6 +1940,10 @@ export function registerTools(mcp: McpServer, ctx: ServerContext, targets: Codin
     if (!targets.includes(target)) continue;
 
     asks.set(target, async ({ checklist, ...input }: DelegateArgs & { checklist?: ChecklistArg }, extra) => {
+        if (target === "dsh") {
+          if (input.host) throw new Error("Remote DSH delegation cannot prove originating-session consent");
+          await assertDshEnabled(ctx.home, node?.id);
+        }
         requireRemoteHost(input.host);
         let a: DelegateArgs = input;
         const preparedChecklist = checkChecklist(checklist, a);
@@ -1884,6 +1955,8 @@ export function registerTools(mcp: McpServer, ctx: ServerContext, targets: Codin
           if (!ctx.jobs) throw new BridgeError("bad_request", "Remote asks require a supervisor session.");
         }
         if (ctx.jobs && !ctx.jobs.canStart()) return text(t("jobs.limit", { max: ctx.jobs.limit }), true);
+        const budget = await checkDispatchBudget(home, node?.id, Boolean(a.host));
+        if (!budget.allowed) return text(`Session budget hold: ${budget.reason}`, true);
         const usage = a.host || a.worktree ? undefined : await checkUsagePreflight(usageProbeFor(target, cfg, { home: ctx.home, cwd: a.cwd || ctx.cwd(), log }, a.model));
         if (usage?.type === "block") return text(usageAdmissionText(usage), true);
         // Visible in peers while it runs (the caller is blocked, but its coordinator may ask).
@@ -1939,6 +2012,10 @@ ${res.text || t("delegate.empty")}`, res.isError);
       });
 
     spawns.set(target, async ({ checklist, ...input }: Omit<DelegateArgs, "title"> & { title?: string; checklist?: ChecklistArg }) => {
+        if (target === "dsh") {
+          if (input.host) throw new Error("Remote DSH delegation cannot prove originating-session consent");
+          await assertDshEnabled(ctx.home, node?.id);
+        }
         requireRemoteHost(input.host);
         const preparedChecklist = checkChecklist(checklist, input);
         const derivedTitle = input.title === undefined;
@@ -1949,6 +2026,8 @@ ${res.text || t("delegate.empty")}`, res.isError);
         if (a.host && !ctx.runners) throw new BridgeError("bad_request", "Remote jobs require the bundled runner. Update and reload this session.");
         const jobs = ctx.jobs;
         if (!jobs) throw new BridgeError("bad_request", t("err.delegatedSession"));
+        const budget = await checkDispatchBudget(home, node?.id, Boolean(a.host));
+        if (!budget.allowed) return text(`Session budget hold: ${budget.reason}`, true);
         const usage = a.host || a.worktree ? undefined : await checkUsagePreflight(usageProbeFor(target, cfg, { home: ctx.home, cwd: a.cwd || ctx.cwd(), log }, a.model));
         if (usage?.type === "block") return text(usageAdmissionText(usage), true);
         const job = jobs.start(target, a.model ?? defaultModel, a.prompt, background((job) => { seedUsage(job, usage); return { ...a, _job: job.name }; }, a), resumeFor(a), keep(a));
@@ -2021,7 +2100,7 @@ ${res.text || t("delegate.empty")}`, res.isError);
       annotations: { readOnlyHint: true },
     },
     guarded("usage_limits", async (a: { agent?: string }) => {
-      const bins: Record<CodingAgent, string> = { codex: cfg.codexBin, claude: cfg.claudeBin, opencode: cfg.opencodeBin, antigravity: cfg.antigravityBin, muse: cfg.museBin };
+      const bins: Record<CodingAgent, string> = { codex: cfg.codexBin, claude: cfg.claudeBin, opencode: cfg.opencodeBin, antigravity: cfg.antigravityBin, muse: cfg.museBin, dsh: cfg.dshBin };
       const agents = (a.agent ? [a.agent as CodingAgent] : [...CODING_AGENTS]).filter((x) => resolveBinary(bins[x]));
       if (!agents.length) return text(t("usage.none"), true);
       const reports = await Promise.all(agents.map((x) => readUsage(x, bins[x], ctx.cwd(), log, x === "opencode" ? cfg.opencodeModel : null)));
