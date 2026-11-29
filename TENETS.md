@@ -75,6 +75,15 @@ integration. Keep edits in separate worktrees and return commits for review.
 
 ## Development and verification
 
+The Expo web workspace is apps/dashboard (SDK57, React Native Web, NativeWind4).
+Root npm workspaces install its pinned graph. npm run build exports the app and
+packages its static assets beside each MCP/CLI bundle; there is no Expo server
+in production. The existing authenticated Bridge HTTP server serves /workspace/
+and preserves original controls at /classic/. npm run typecheck:dashboard checks
+the web source. Keep Context opt-in per exact live native session and read only;
+do not start collectors, import transcripts, or estimate missing token metrics.
+Communication filters are presentation only, never read receipts or routing.
+
 Node 24+ and npm ci install the pinned dependencies. npm run typecheck checks
 TypeScript. Use the repository's Vitest runner for focused affected tests and
 npm run build for generated bundles. Feature commits exclude plugins/*/dist.

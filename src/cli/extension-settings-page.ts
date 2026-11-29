@@ -5,6 +5,7 @@ const FEATURES = [
   ["workerGrading", "Worker grading"], ["stalledJobAlerts", "Stalled job alerts"],
   ["localReasoner", "Local advisory reasoner"], ["sealedSecrets", "Sealed secrets"],
   ["hardwareStatus", "Hardware status"], ["windowsContainment", "Windows containment (experimental)"],
+  ["contextDashboard", "Context page (read-only)"],
 ] as const;
 
 const ACTIONS = [

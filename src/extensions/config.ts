@@ -8,7 +8,7 @@ const flags = z.object({
   dsh: z.boolean(), longCommands: z.boolean(), artifactVerification: z.boolean(),
   budgetGuards: z.boolean(), workerGrading: z.boolean(), stalledJobAlerts: z.boolean(),
   localReasoner: z.boolean(), sealedSecrets: z.boolean(), hardwareStatus: z.boolean(),
-  windowsContainment: z.boolean(),
+  windowsContainment: z.boolean(), contextDashboard: z.boolean(),
 }).strict();
 export const extensionSettingsSchema = z.object({ enabled: flags }).strict();
 export type ExtensionSettings = z.infer<typeof extensionSettingsSchema>;
@@ -16,7 +16,7 @@ export type ExtensionFeature = keyof ExtensionSettings["enabled"];
 export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = Object.freeze({ enabled: Object.freeze({
   dsh: false, longCommands: false, artifactVerification: false, budgetGuards: false,
   workerGrading: false, stalledJobAlerts: false, localReasoner: false, sealedSecrets: false,
-  hardwareStatus: false, windowsContainment: false,
+  hardwareStatus: false, windowsContainment: false, contextDashboard: false,
 }) });
 const patchSchema = z.object({ enabled: flags.partial().optional() }).strict();
 

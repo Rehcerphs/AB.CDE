@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { runInNewContext, Script } from "node:vm";
 import { extensionSettingsMarkup, extensionSettingsScript } from "../src/cli/extension-settings-page.js";
 
-const keys = ['dsh','longCommands','artifactVerification','budgetGuards','workerGrading','stalledJobAlerts','localReasoner','sealedSecrets','hardwareStatus','windowsContainment'];
+const keys = ['dsh','longCommands','artifactVerification','budgetGuards','workerGrading','stalledJobAlerts','localReasoner','sealedSecrets','hardwareStatus','windowsContainment','contextDashboard'];
 const flags = (on = false) => Object.fromEntries(keys.map(k => [k, on]));
 const script = () => extensionSettingsScript().replace(/^<script>\s*/, '').replace(/\s*<\/script>$/, '');
 
@@ -55,7 +55,7 @@ function harness() {
 }
 
 test('complete script tag, twenty default-off checkboxes and valid standalone script', () => {
-  expect(extensionSettingsMarkup().match(/type="checkbox"/g)).toHaveLength(20);
+  expect(extensionSettingsMarkup().match(/type="checkbox"/g)).toHaveLength(keys.length * 2);
   expect(extensionSettingsMarkup()).not.toMatch(/\schecked[\s=>]/);
   expect(extensionSettingsScript()).toMatch(/^<script>[\s\S]*<\/script>$/);
   expect(() => new Script(script())).not.toThrow();

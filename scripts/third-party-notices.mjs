@@ -56,7 +56,7 @@ function licenseTextOf(dir) {
 }
 
 /** Third-party components among the given esbuild metafile inputs, sorted by name. */
-export function collectNotices(inputPaths) {
+export function collectNotices(inputPaths, explicitLicenseFiles = {}) {
   const found = new Map();
   for (const input of inputPaths) {
     const path = input.replaceAll("\\", "/");
@@ -69,7 +69,7 @@ export function collectNotices(inputPaths) {
     if (!owner || found.has(owner.dir)) continue;
     const dir = join(ROOT, owner.dir);
     const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-    const text = licenseTextOf(dir);
+    const text = licenseTextOf(dir) ?? (explicitLicenseFiles[pkg.name] ? readFileSync(join(ROOT, explicitLicenseFiles[pkg.name]), "utf8").trim() : null);
     if (!text) throw new Error(`third-party notices: ${owner.name} has no license file; add its text before bundling it`);
     found.set(owner.dir, { name: pkg.name ?? owner.name, version: pkg.version ?? "", license: pkg.license ?? "see text", repository: repositoryOf(pkg), text });
   }

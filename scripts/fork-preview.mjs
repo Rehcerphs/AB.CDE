@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { dashboardOutput } from "./build-dashboard.mjs";
 
 const port = Number(process.argv.find(a => a.startsWith("--port="))?.split("=")[1] ?? 0);
 const lifetimeMs = Number(process.argv.find(a => a.startsWith("--lifetime-ms="))?.split("=")[1] ?? 600000);
@@ -27,12 +28,13 @@ const nodes = [];
 let ui, closing;
 const close = () => closing ??= (async () => { await ui?.close(); for (const node of nodes.reverse()) await node.stop(); })();
 try {
-  for (const [agent, name] of [["codex", "preview-owner"], ["claude", "preview-sibling"], ["antigravity", "preview-antigravity"]]) {
+  for (const [agent, name] of [["codex", "preview-owner"], ["claude", "preview-sibling"], ["antigravity", "preview-antigravity"], ["dsh", "preview-dsh"]]) {
     const node = new BridgeNode({ pipePath: pipe, dbPath: resolveDbPath(home), token: loadOrCreateToken(home), agent,
       name, cwd: home, autoWake: false, log }); nodes.push(node);
     await node.setSessionId(`native-${name}`); await node.start();
   }
-  ui = await startUi({ home, pipe, port, log, models: async () => [], usage: async () => [], embeddedCompatibility: true });
+  await nodes[3].send({ to: "preview-owner", body: "Synthetic preview handoff: Context page wiring is ready for review. No provider task was run." });
+  ui = await startUi({ home, pipe, port, log, models: async () => [], usage: async () => [], dashboardAssets: dashboardOutput, embeddedCompatibility: true });
   console.log(JSON.stringify({ url: ui.url, home, purpose: "disposable preview", lifetimeMs }));
   const finish = () => { clearTimeout(timer); void close().then(() => process.exit(0), () => process.exit(1)); };
   const timer = setTimeout(finish, lifetimeMs);
