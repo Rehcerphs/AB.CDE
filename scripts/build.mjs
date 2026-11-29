@@ -7,9 +7,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENTRIES, OPENCODE_ENTRY, EXTERNAL } from "./bundle-entries.mjs";
 import { writeNoticesFor } from "./third-party-notices.mjs";
+import { buildDashboard } from "./build-dashboard.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_DIRS = ["plugins/claude", "plugins/codex", "plugins/opencode", "plugins/antigravity", "plugins/muse"];
+buildDashboard(PLUGIN_DIRS.map(dir => join(ROOT, dir, "dist", "dashboard")));
 const MANIFESTS = [
   "plugins/claude/.claude-plugin/plugin.json",
   "plugins/codex/.codex-plugin/plugin.json",

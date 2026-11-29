@@ -11,6 +11,8 @@ import { recoverJobRecord } from "../core/job-recovery.js";
 import { handoffSchema } from "../core/job-handoff.js";
 import { currentDashboardKey, loadDashboardKey } from "./dashboard-key.js";
 import { UI_RECOVERY_PAGE } from "./ui-recovery.js";
+import { readDashboardAsset, monochromeLegacyPage } from "./dashboard-assets.js";
+import { handleContextRequest } from "../extensions/context.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { MobileDesktopAdmin } from "../mobile/desktop.js";
@@ -154,7 +156,7 @@ async function brokerPeers(pipe: string, token: string, log: Logger): Promise<{ 
 
 function send(res: ServerResponse, status: number, body: unknown, type = "application/json; charset=utf-8"): void {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" });
-  res.end(typeof body === "string" ? body : JSON.stringify(body));
+  res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -223,6 +225,8 @@ export interface UiOptions {
   brokerDaemon?: BridgeNodeOptions["daemon"];
   /** @deprecated Embedded hosting is the default whenever brokerDaemon is omitted. */
   embeddedCompatibility?: boolean;
+  /** Local build output override for isolated previews/tests, never HTTP input. */
+  dashboardAssets?: string;
 }
 
 /** The paired PCs' runs in /api/state are re-fetched in the background at most this often. */
@@ -380,7 +384,9 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
         const peer = matches.length === 1 ? matches[0] : undefined;
         return peer ? JSON.stringify([peer.id, peer.startedAt, peer.sessionId]) : null;
       };
-      const result = url.pathname === "/api/extensions/participation"
+      const result = url.pathname === "/api/extensions/context" || url.pathname.startsWith("/api/extensions/context/")
+        ? await handleContextRequest({ home: opts.home, method: req.method, path: url.pathname, body, peers: live.peers, resolveSession })
+        : url.pathname === "/api/extensions/participation"
         ? await handleSessionParticipation(opts.home, req.method, body, live.peers, args => networkRequest("sessionParticipation", args))
         : await handleExtensionRequest({ home: opts.home, method: req.method, path: url.pathname, body, resolveSession });
       res.setHeader("cache-control", "no-store");
@@ -419,7 +425,13 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
 
     const mobileReady = !!opts.mobileAdmin?.isReady() && (!opts.mobileStatus || opts.mobileStatus() === "ready");
     const mobileUnavailable = opts.mobileStatus && !mobileReady ? safeMobileStatus(opts.mobileStatus()) : url.searchParams.has("phonesStatus") ? safeMobileStatus(url.searchParams.get("phonesStatus")) : undefined;
-    if (req.method === "GET" && url.pathname === "/") return send(res, 200, mobileDashboardPage(mobileReady, mobileUnavailable), "text/html; charset=utf-8");
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/workspace" || url.pathname.startsWith("/workspace/"))) {
+      const asset = readDashboardAsset(url.pathname, opts.dashboardAssets);
+      if (asset) { res.setHeader("cache-control", "no-store"); return send(res, 200, asset.data, asset.type); }
+      if (url.pathname !== "/") return send(res, 404, { error: "dashboard_build_unavailable" });
+      return send(res, 200, mobileDashboardPage(mobileReady, mobileUnavailable), "text/html; charset=utf-8");
+    }
+    if (req.method === "GET" && url.pathname === "/classic/") return send(res, 200, monochromeLegacyPage(mobileDashboardPage(mobileReady, mobileUnavailable), url.searchParams.get("embedded") === "1"), "text/html; charset=utf-8");
     if (req.method === "POST" && url.pathname === "/api/coordinator/availability") {
       if (req.headers["x-agent-bridge"] !== "1") return send(res, 403, { error: "missing header" });
       const body = await readJson(req);

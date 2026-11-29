@@ -23,7 +23,7 @@ describe("optional local tools on the existing dashboard", () => {
     const response = await fetch(`${base}/api/extensions/settings`, { headers: { cookie } });
     expect(response.status).toBe(200);
     const settings = await response.json();
-    expect(Object.keys(settings.enabled)).toHaveLength(10);
+    expect(Object.keys(settings.enabled)).toHaveLength(11);
     expect(Object.values(settings.enabled).every(value => value === false)).toBe(true);
     expect(response.headers.get("cache-control")).toBe("no-store");
   });

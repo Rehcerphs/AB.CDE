@@ -1112,6 +1112,7 @@ form#send select#to {
     <a href="#/network" id="tabNet"><span class="ico" aria-hidden="true">⇄</span>Network</a>
     <a href="#/decisions" id="tabDecisions"><span class="ico" aria-hidden="true">✓</span>Decisions</a>
     <a href="#/search" id="tabSearch"><span class="ico" aria-hidden="true">⌕</span>Search history</a>
+    <a href="/workspace/#/context"><span class="ico" aria-hidden="true">⌘</span>Context</a>
     <a href="#/db" id="tabDb"><span class="ico" aria-hidden="true">≣</span>Database</a>
   </nav>
   <div class="side-tree" id="sideTree"></div>

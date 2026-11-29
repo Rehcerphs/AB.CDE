@@ -36,6 +36,26 @@ completion criteria. Existing unscored/default-off compatibility code remains in
 
 ## Context component decisions
 
+### Selected follow-up: B13 Context page and AB:CDE workspace
+
+The user selected B10's same-server Context page, an Expo/NativeWind monochrome
+dashboard rework, easy copy controls and one combined Communication pane with
+All/Chat/System filtering. AB:CDE expands to Agent Bridge: Collaborative
+Development Environment (confirmed branding handoff). Expo exports static web
+assets into existing harness bundles, served by the existing authenticated Bridge
+server. Original job/settings controls remain reused at /classic/ within the
+new shell. No second server, CortexDB service, native app or deployment.
+
+Context lists only eligible connected native peers, with global availability
+and exact session read consent default off. DSH must explicitly connect/send
+from the desired session first; do not discover/enroll unrelated sessions.
+Read bounded redacted Bridge activity only. Native context token metrics remain
+unknown until an exact supported saved-data reader is implemented; never infer
+them from message counts. No automatic capture, account reads or memory writes.
+Communication uses existing Bridge mail and send APIs, preserving single-send
+workflow; filters do not mark read or change routing. New body-copy controls are
+explicit user actions. No monitoring/model calls were added.
+
 ### Selected follow-up: B12 experimental DSH Windows containment
 
 The user selected only DSH workers launched through this fork; DSH desktop-native

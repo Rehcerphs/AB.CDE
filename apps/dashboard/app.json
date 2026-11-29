@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "AB:CDE",
+    "slug": "agent-bridge-workspace",
+    "version": "0.1.0",
+    "platforms": [
+      "web"
+    ],
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "experiments": {
+      "baseUrl": "/workspace"
+    },
+    "userInterfaceStyle": "dark"
+  }
+}

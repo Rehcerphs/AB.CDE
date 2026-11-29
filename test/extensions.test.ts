@@ -27,8 +27,8 @@ beforeEach(() => { home = mkdtempSync(join(tmpdir(), "bridge-ext-")); live.clear
 afterEach(() => { revokeSessionExtensions(home, "session-1"); rmSync(home, { recursive: true, force: true }); });
 
 describe("extension settings and session authorization", () => {
-  it("defaults all ten flags off and preserves unrelated config and extension options", async () => {
-    expect(Object.values(readExtensionSettings(home).enabled)).toEqual(Array(10).fill(false));
+  it("defaults all eleven flags off and preserves unrelated config and extension options", async () => {
+    expect(Object.values(readExtensionSettings(home).enabled)).toEqual(Array(11).fill(false));
     writeFileSync(join(home, "config.json"), JSON.stringify({ name: "keep", extensions: { futureOption: 42 } }));
     const saved = await request("/api/extensions/settings", "POST", { enabled: { hardwareStatus: true } });
     expect(saved?.body).toEqual(readExtensionSettings(home));
