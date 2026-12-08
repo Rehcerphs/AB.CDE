@@ -4,28 +4,59 @@
 
 # AB.CDE
 
-AB.CDE is a development fork of [Agent Bridge by rennerdo30](https://github.com/rennerdo30/agent-bridge). It builds on local agent messaging, guarded delegation, searchable history, and optional paired-PC connections.
+AB.CDE gives you one local dashboard to find coding agents by project, exchange messages, and follow delegated work. It is a development fork of [Agent Bridge by rennerdo30](https://github.com/rennerdo30/agent-bridge), which provides the broker, local and paired-PC messaging, guarded delegation, and searchable history.
 
-## What AB.CDE adds
+[Read the original Agent Bridge README](README.agent-bridge.md)
 
-- **Find the right chat.** Filter connected chats by harness and project, then message a specific peer.
-- **Keep track of work.** Keep drafts per recipient, browse run history and owners, and group project folders in your browser.
-- **Read Context by session.** Opt in to viewing available context for a specific connected chat.
-- **Connect DeepSeek Harness.** The DSH client supports peer messaging and inbox access on configured profiles.
+## The dashboard
 
-## Setup and development
+The screenshots show AB.CDE running with sample sessions, messages, and tasks.
 
-The dashboard and DSH client are fork development features. For the upstream release, see [Agent Bridge installation](https://github.com/rennerdo30/agent-bridge#install) and the [upstream documentation](https://agent-bridge.renner.dev/overview/).
+### Find a chat
 
-From a checkout containing the AB.CDE development source, use Node.js 24+:
+Choose a harness and active project on **Agents**, then open the exact chat you want to message. A project appears after one of its chats connects. If it is missing, **Project missing?** gives you a connection prompt to use in a chat in that project.
+
+![Agents page with harness and active project filters and four sample sessions](docs/images/abcde/agents.jpg)
+
+### Send a message
+
+**Communication** keeps drafts by recipient so you can switch between chats without losing your place. A send receipt shows that Bridge stored the message. For older messages, the timestamp includes the date.
+
+![Communication page showing a conversation, recipient selector, and message draft](docs/images/abcde/communication.jpg)
+
+### Follow a run
+
+**Tasks** shows recorded runs, their status and owner, and older history. Open a run to see its details or message a local owner. **Context** offers read-only views for sessions you explicitly enable. **Workspace** groups connected project folders in your browser.
+
+![Tasks page showing a running review, its owner, and completed runs](docs/images/abcde/tasks.jpg)
+
+## Try it locally
+
+Use **Node.js 24 or newer** and a checkout containing the AB.CDE development source, including `apps/dashboard/package.json`. The fork's development features are being built from source.
 
 ```sh
 npm ci
-npm run typecheck
-npm run typecheck:dashboard
-npm run build
+npm run build:dashboard
+node scripts/fork-preview.mjs
 ```
 
-## License
+Open the local URL printed by the preview. It uses sample peers and its own temporary data directory, so you can try the interface before connecting real chats.
 
-[MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
+## Connect a real chat
+
+1. Run `npm run build` from the AB.CDE development checkout to build the dashboard and host bundles.
+2. Start the dashboard with the built CLI. This Windows PowerShell example uses a separate AB.CDE data directory and port.
+
+   ```powershell
+   $env:AGENT_BRIDGE_HOME = Join-Path $env:LOCALAPPDATA 'AB-CDE'
+   node plugins/codex/dist/cli.mjs ui --port=4778
+   ```
+
+3. Point the host's AB.CDE plugin at the same `AGENT_BRIDGE_HOME`. For DeepSeek Harness, use the bundled DSH MCP client with the intended profile. Reloading or opening a new chat may be required for the host to pick up its MCP configuration.
+4. Open a chat in the project, check its AB.CDE connection, then refresh **Agents** and select the harness and project.
+
+For the original release's installation steps, host support matrix, and security guidance, see the [original README](README.agent-bridge.md) and [upstream documentation](https://agent-bridge.renner.dev/overview/).
+
+## License and credit
+
+AB.CDE builds on rennerdo30's Agent Bridge and retains its [MIT license](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
