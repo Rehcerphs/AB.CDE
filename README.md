@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" width="96" alt="agent-bridge logo: a bridge arch with a coral and a mint pillar">
+  <img src="apps/dashboard/public/brand/abcde-icon.svg" width="120" alt="AB.CDE bridge logo">
 </p>
 
-<h1 align="center">agent-bridge</h1>
+<h1 align="center">AB.CDE</h1>
 
 <p align="center">
   <b>Your coding agents, working as one team.</b><br>
@@ -11,13 +11,24 @@
 </p>
 
 <p align="center">
-  <a href="https://agent-bridge.renner.dev/"><b>Website</b></a> ·
-  <a href="https://agent-bridge.renner.dev/overview/">Documentation</a> ·
+  <a href="https://agent-bridge.renner.dev/"><b>Upstream website</b></a> ·
+  <a href="https://agent-bridge.renner.dev/overview/">Upstream documentation</a> ·
   <a href="#install">Install</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/rennerdo30/agent-bridge/issues">Issues</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
+
+## What AB.CDE adds
+
+AB.CDE is a development fork of [Agent Bridge by rennerdo30](https://github.com/rennerdo30/agent-bridge), released under the MIT license. It builds on Agent Bridge's local messaging, guarded delegation, searchable history, and paired-PC support.
+
+- **Pick the chat you want.** Filter connected chats by harness and project, then open a direct message to the exact peer.
+- **Keep work in view.** Communication keeps drafts per recipient and distinguishes a stored message from a read receipt. Tasks shows run history and owners, and Workspace lets you group project folders in your browser.
+- **Inspect Context by session.** Read a selected chat's available context only after opting that session in.
+- **Connect DeepSeek Harness.** The fork adds a DSH client for peer messaging and inbox access. Native host support depends on the profile and session configuration.
+
+The AB.CDE dashboard and DSH client are fork development features. The installation commands and screenshots below describe upstream Agent Bridge.
 
 <p align="center">
   <img src="docs/images/dashboard-session-dark.png" alt="The agent-bridge dashboard: sessions grouped by project, a subagent tree with progress and ETA, messages between agents and a live chat">
