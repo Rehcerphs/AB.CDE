@@ -32,9 +32,11 @@ Choose a harness and active project on **Agents**, then open the exact chat you 
 
 ## Try it locally
 
-Use **Node.js 24 or newer** and a checkout containing the AB.CDE development source, including `apps/dashboard/package.json`. The fork's development features are being built from source.
+Use **Node.js 24 or newer** and clone the dashboard review branch, which contains the Expo app and preview script.
 
 ```sh
+git clone --branch review/06-context-workspace --single-branch https://github.com/Rehcerphs/AB.CDE.git
+cd AB.CDE
 npm ci
 npm run build:dashboard
 node scripts/fork-preview.mjs
@@ -52,8 +54,8 @@ Open the local URL printed by the preview. It uses sample peers and its own temp
    node plugins/codex/dist/cli.mjs ui --port=4778
    ```
 
-3. Point the host's AB.CDE plugin at the same `AGENT_BRIDGE_HOME`. For DeepSeek Harness, use the bundled DSH MCP client with the intended profile. Reloading or opening a new chat may be required for the host to pick up its MCP configuration.
-4. Open a chat in the project, check its AB.CDE connection, then refresh **Agents** and select the harness and project.
+3. Point the host's AB.CDE plugin at the same `AGENT_BRIDGE_HOME`. Reloading or opening a new chat may be required for the host to pick up its MCP configuration. DeepSeek Harness has its own profile-based setup in checkouts that include `plugins/dsh`.
+4. Open a chat in the project, check its AB.CDE connection, then select the harness and project in **Agents**.
 
 For the original release's installation steps, host support matrix, and security guidance, see the [original README](README.agent-bridge.md) and [upstream documentation](https://agent-bridge.renner.dev/overview/).
 
