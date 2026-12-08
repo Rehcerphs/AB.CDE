@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" role="img" aria-label="AB:CDE bridge icon"><title>AB:CDE bridge icon</title><g fill="none" stroke-linecap="butt">
+  <path d="M24 106 C75 38 141 75 190 132" stroke="#00aaa5" stroke-width="22"/>
+  <path d="M66 132 C111 73 168 53 216 106" stroke="#008fc9" stroke-width="22"/>
+  <path d="M24 106 L64 74 L120 49 L176 74 L216 106" stroke="#0866ee" stroke-width="16" stroke-linejoin="round"/>
+</g>
+<g fill="#fff" stroke="#0866ee" stroke-width="6">
+  <circle cx="64" cy="74" r="13"/><circle cx="120" cy="49" r="13"/><circle cx="176" cy="74" r="13"/>
+</g>
+<circle cx="24" cy="106" r="14" fill="#00aaa5" stroke="#fff" stroke-width="2"/>
+<circle cx="216" cy="106" r="14" fill="#ffab08" stroke="#fff" stroke-width="2"/></svg>
