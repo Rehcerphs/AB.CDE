@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { INBOX_ALERT_INTERVAL_MS, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
 import type { AddressInfo, Socket } from "node:net";
 import { expect } from "vitest";
 import { resolveBinary } from "../src/core/delegate.js";
@@ -19,6 +21,15 @@ export async function verifyNativeCodexIdleQueue(role: "main" | "secondary"): Pr
   let client: Client | undefined;
   const calls: string[] = [], consumed: string[] = [], errors: unknown[] = [];
   const threadId = "019a0000-0000-7000-8000-000000000001";
+  const expireFixtureCooldown = () => {
+    const ledger = new DatabaseSync(join(env.home, "inbox-alerts.sqlite"));
+    try {
+      ledger.prepare("UPDATE sessions SET last_attempt = ? WHERE session = ?")
+        .run(Date.now() - INBOX_ALERT_INTERVAL_MS, inboxAlertSessionKey("codex", threadId));
+    } finally {
+      ledger.close();
+    }
+  };
   const project = join(env.home, "project"); mkdirSync(project);
   execFileSync("git", ["init", project], { windowsHide: true, stdio: "ignore" });
   const codexHome = codexRollout(env.home, threadId);
@@ -81,12 +92,17 @@ export async function verifyNativeCodexIdleQueue(role: "main" | "secondary"): Pr
       AGENT_BRIDGE_CODEX_WAKE_REMOTE: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, AGENT_BRIDGE_AUTO_WAKE: "off", AGENT_BRIDGE_WAKE_ON_DIRECT: "on", AGENT_BRIDGE_DASHBOARD: "off", AGENT_BRIDGE_LINGER_SEC: "0",
     } as Record<string, string>, stderr: "ignore" }));
     await client.callTool({ name: "peers", arguments: {}, _meta: { threadId } });
+    const participation = await client.callTool({ name: "session_participation", arguments: {
+      action: "options", options: { automaticHandling: true, inboxAlerts: true },
+    }, _meta: { threadId } });
+    expect(participation.isError).not.toBe(true);
     const first = await sender.send({ to: "idle-codex", body: "ACCEPTED_WHILE_DETACHED" });
     await until(() => pending.length === 1).catch(e => { throw new Error(`Queue probe failed: calls=${calls.join(",")} binary=${bin}`, {cause:e}); });
     expect(consumed).toEqual([]); expect((await sender.messageReceipt(first.messages[0]!.id))[0]!.readAt).toBeNull();
     attached = true; await runTui();
     await until(() => consumed.length === 1);
     expect(consumed[0]).toContain("ACCEPTED_WHILE_DETACHED");
+    expireFixtureCooldown();
     const second = await sender.send({ to: "idle-codex", body: "SECOND_IDLE_WAKE" });
     await until(() => consumed.length === 2);
     expect(consumed[1]).toContain("SECOND_IDLE_WAKE");
@@ -95,6 +111,7 @@ export async function verifyNativeCodexIdleQueue(role: "main" | "secondary"): Pr
       if (Date.now() >= receiptDeadline) throw new Error("Attached TUI did not acknowledge its consumed bridge mail");
       await new Promise(resolve => setTimeout(resolve, 20));
     }
+    expireFixtureCooldown();
     accept = false;
     const rejected = await sender.send({ to: "idle-codex", body: "UNSUPPORTED_QUEUE" });
     await until(() => calls.filter(m => m === "thread/queue/add").length === 3);

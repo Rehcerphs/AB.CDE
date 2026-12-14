@@ -1,6 +1,6 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { describe, expect, it } from "vitest";
 import { hookRequest } from "../src/cli/permission-hook.js";
-import { UI_PAGE } from "../src/cli/ui-page.js";
 import { codexCommandApprovalText, codexFileChangeApprovalText, markerSafe, MAX_EXTRA_ARGS_CHARS, MAX_MARKER_VALUE_CHARS } from "../src/core/approval-display.js";
 import { opencodePermissionRequest } from "../src/core/opencode-served.js";
 
@@ -125,7 +125,7 @@ describe("opencode approval questions (AB-417)", () => {
 
 /** The dashboard page script's approvalCard and approvalFlags, run against a minimal fake DOM. */
 function dashboardApi(): any {
-  const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+  const script = dashboardScript;
   const el = (): any => ({ dataset: {}, value: "", innerHTML: "", textContent: "", classList: { toggle: () => {}, add: () => {}, remove: () => {}, contains: () => false },
     querySelectorAll: () => [], querySelector: () => null, setAttribute: () => {}, addEventListener: () => {}, parentElement: { addEventListener: () => {} } });
   const document = { hidden: false, title: "", documentElement: { dataset: {} }, getElementById: el, addEventListener: () => {}, querySelectorAll: () => [] };

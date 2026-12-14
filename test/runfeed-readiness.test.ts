@@ -73,3 +73,12 @@ it("does not retry unrelated metadata IO failures and releases the strict initia
   await expect(startRunFeedReady({home:env.home,name:"io-failed",header:"exact task"},new AbortController().signal)).rejects.toThrow("Synthetic metadata IO failure");
   expect(writing).toHaveBeenCalledTimes(1);expect(names()).toEqual([]);expect(leases()).toEqual([]);
 });
+
+it("bounds a deferred metadata admission and retains the original store refusal", async () => {
+  const cause = Object.assign(new Error("Synthetic incompatible metadata reader"), { code: "STORE_UPGRADE_DEFERRED" });
+  vi.spyOn(stores, "writeJsonStore").mockImplementation(() => { throw cause; });
+  await expect(startRunFeedReady({ home: env.home, name: "timed-out", header: "exact task", admissionTimeoutMs: 500 },
+    new AbortController().signal)).rejects.toMatchObject({ code: "RUN_METADATA_TIMEOUT", cause });
+  expect(names()).toEqual([]);
+  expect(leases()).toEqual([]);
+});

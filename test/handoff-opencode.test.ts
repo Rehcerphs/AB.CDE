@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AgentBridgePlugin } from "../src/opencode/plugin.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 import { readStore } from "../src/mcp/jobs.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 
 let env: TestEnv | undefined, plugin: any;
 afterEach(async () => { await plugin?.dispose?.(); plugin = undefined; await env?.cleanup(); env = undefined; vi.unstubAllEnvs(); });
@@ -18,7 +19,9 @@ it("hands off through the native bridge_ tool and wakes opencode when it inherit
   plugin = await AgentBridgePlugin({ directory: env.home, client: { session: { promptAsync: async (input: any) => {
     prompts.push({ id: input.path.id, text: input.body.parts[0].text }); return { data: undefined };
   } } } });
-  const peer = env.node("claude-handoff"); await peer.start();
+  const peer = env.node("claude-handoff"); await peer.setSessionId("claude-handoff-native"); await peer.start();
+  saveSessionParticipation(env.home, { agent: "claude", nativeSessionId: "claude-handoff-native" }, { acceptingJobs: true });
+  saveSessionParticipation(env.home, { agent: "opencode", nativeSessionId: "native-session" }, { acceptingJobs: true });
   const ctx = { sessionID: "native-session", abort: new AbortController().signal };
   // The handshake precedes broker registration. Seed owned jobs only after their owner is live,
   // otherwise legitimate project failover can adopt the fixture before the explicit handoff.
@@ -31,6 +34,10 @@ it("hands off through the native bridge_ tool and wakes opencode when it inherit
   const handed = await plugin.tool.bridge_handoff_subagents.execute({ to: peer.name, note: "Review native tools" }, ctx);
   expect(handed).toContain("claude-handoff"); expect(readStore(path)[0]!.owner).toBe(peer.name);
   await plugin.tool.bridge_inbox.execute({}, ctx);
+  // Opt into automatic delivery only for the incoming handoff under test. The
+  // outgoing handoff's confirmation otherwise correctly consumes the first alert
+  // and puts this second message inside the shared five-minute cooldown.
+  saveSessionParticipation(env.home, { agent: "opencode", nativeSessionId: "native-session" }, { automaticHandling: true, inboxAlerts: true });
   await plugin.tool.bridge_auto_wake.execute({ enabled: true }, ctx);
   await peer.handoffSubagents({ to: "opencode-handoff", note: "Continue in opencode" });
   await plugin.event({ event: { type: "session.status", properties: { sessionID: "native-session", status: { type: "idle" } } } });

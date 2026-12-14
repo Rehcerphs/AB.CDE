@@ -1,0 +1,59 @@
+{
+  "name": "ab.cde",
+  "version": "0.34.0",
+  "description": "Opt-in Agent Bridge client for DSH: one-call send and inbox over the local bridge broker.",
+  "kind": "mcp-server",
+  "entry": "server.mjs",
+  "runtime": {
+    "node": ">=18"
+  },
+  "transport": {
+    "type": "stdio",
+    "framing": "json-rpc-lines"
+  },
+  "tools": [
+    {
+      "name": "bridge_send",
+      "writes": true,
+      "description": "Send one message to a bridge peer."
+    },
+    {
+      "name": "bridge_inbox",
+      "writes": false,
+      "description": "Read unread bridge mail; acks only when asked."
+    },
+    {
+      "name": "bridge_peers",
+      "writes": false,
+      "description": "List connected peers."
+    },
+    {
+      "name": "bridge_ping",
+      "writes": false,
+      "description": "Check that the broker answers."
+    }
+  ],
+  "credentials": {
+    "sources": [
+      "--token-file",
+      "--home",
+      "AB_DSH_TOKEN_FILE"
+    ],
+    "implicitDefault": false
+  },
+  "network": {
+    "connections": "local-ipc-only",
+    "startsBroker": false,
+    "backgroundWork": false
+  },
+  "dshBinding": {
+    "plugin": "@deepseek-ai/dsh-mcp-client",
+    "rowId": "ab.cde",
+    "serverName": "ab-cde",
+    "requiresRestart": true
+  },
+  "tests": {
+    "command": "node test.mjs",
+    "checks": 38
+  }
+}

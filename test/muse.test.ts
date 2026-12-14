@@ -118,7 +118,7 @@ describe("Muse delegation", () => {
 
   it("registers Muse as a shared target with native approval relay support", () => {
     expect(delegationTargets("claude")).toContain("muse");
-    expect(delegationTargets("muse")).toEqual(["claude", "codex", "opencode", "antigravity", "muse"]);
+    expect(delegationTargets("muse")).toEqual(["claude", "codex", "opencode", "antigravity", "muse", "dsh"]);
     expect(DELEGATION_TARGETS.muse.defaultModel(DEFAULT_CONFIG)).toBeNull();
     expect(DELEGATION_TARGETS.muse.permission(DEFAULT_CONFIG, {})).toBe("read");
     expect(DELEGATION_TARGETS.muse.permission(DEFAULT_CONFIG, { access: "edit" })).toBe("edit");

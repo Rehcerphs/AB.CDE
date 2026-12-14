@@ -1,4 +1,6 @@
 import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { directory, fileStat, MAX_NATIVE_SUBAGENTS, MAX_TEXT_CHARS, MAX_TITLE_CHARS, object, preview, readJsonl, safeFile, scanJsonl, time, TRANSCRIPT_ID, type JsonObject, type NativeSubagent, type TranscriptItem, type TranscriptPage, type TranscriptPaths, type TranscriptSession } from "./common.js";
 
 function antigravityHomes(paths: TranscriptPaths): string[] {
@@ -60,4 +62,55 @@ export function readAntigravityChat(session: TranscriptSession, paths: Transcrip
 
 export function antigravitySessionIds(paths: TranscriptPaths): string[] {
   return [...new Set(antigravityHomes(paths).flatMap((root) => directory(join(root, "brain")).filter((id) => TRANSCRIPT_ID.test(id))))];
+}
+
+export interface AntigravityChat {
+  id: string;
+  title: string;
+  projects: string[];
+  updatedAt: string;
+}
+
+/** Read the native catalogs directly so desktop and CLI chats need no broker registration. */
+export function findAntigravityChats(paths: TranscriptPaths, query: string): AntigravityChat[] {
+  let workspaceQuery: string;
+  try { workspaceQuery = encodeURI(query.replaceAll("\\", "/")); }
+  catch { return []; }
+  const chats = new Map<string, AntigravityChat>();
+  for (const root of antigravityHomes(paths)) {
+    const path = safeFile(root, join(root, "conversation_summaries.db"));
+    if (!path || !fileStat(path)?.isFile()) continue;
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(path, { readOnly: true, timeout: 100 });
+      const rows = db.prepare(`SELECT conversation_id, title, workspace_uris,
+        CAST(last_modified_time AS TEXT) AS updated_at FROM conversation_summaries
+        WHERE COALESCE(parent_conversation_id, '') = '' AND COALESCE(nesting_depth, 0) = 0
+          AND (? = '' OR conversation_id = ? OR instr(lower(title), lower(?)) > 0
+               OR instr(lower(workspace_uris), lower(?)) > 0
+               OR instr(lower(workspace_uris), lower(?)) > 0)
+        ORDER BY last_modified_time DESC, conversation_id LIMIT 100`).all(query, query, query, workspaceQuery, workspaceQuery.replaceAll(":", "%3A"));
+      for (const row of rows) {
+        if (typeof row.conversation_id !== "string" || !TRANSCRIPT_ID.test(row.conversation_id)) continue;
+        const projects: string[] = [];
+        try {
+          const uris: unknown = JSON.parse(String(row.workspace_uris ?? "[]"));
+          if (Array.isArray(uris)) for (const uri of uris.slice(0, 16)) {
+            if (typeof uri !== "string" || uri.length > 4096) continue;
+            try {
+              const path = fileURLToPath(uri);
+              if (path.length <= 4096 && !path.includes("\0") && !projects.includes(path)) projects.push(path);
+            } catch { /* Skip non-local and malformed workspace URIs. */ }
+          }
+        } catch { /* A chat can be listed without workspace metadata. */ }
+        const chat = { id: row.conversation_id, title: preview(row.title ?? "Untitled chat", MAX_TITLE_CHARS),
+          projects, updatedAt: typeof row.updated_at === "string" ? row.updated_at : "" };
+        const prior = chats.get(chat.id);
+        if (!prior || chat.updatedAt > prior.updatedAt) chats.set(chat.id, chat);
+      }
+    } catch { /* A missing schema or locked store does not hide chats in the other catalogs. */ }
+    finally { db?.close(); }
+  }
+  return [...chats.values()].sort((a, b) => Number(b.id === query) - Number(a.id === query) ||
+    b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)).slice(0, 100);
 }

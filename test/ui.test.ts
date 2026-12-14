@@ -84,8 +84,8 @@ describe("web dashboard", () => {
       expect(response.status).toBe(403);
       expect(response.headers.get("content-type")).toContain("text/html");
       const html = await response.text();
-      expect(html).toContain("/agent-bridge:dashboard");
-      expect(html).toContain("agent-bridge ui");
+      expect(html).toContain("<title>Open the AB.CDE dashboard</title>");
+      expect(html).toContain('data-command="node plugins/codex/dist/cli.mjs ui"');
       expect(html).toContain("<style>");
       expect(html).not.toContain(new URL(ui.url).searchParams.get("t"));
       expect(html).not.toContain("wrong");

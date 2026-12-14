@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AgentBridgePlugin } from "../src/opencode/plugin.js";
 import { BridgeNode } from "../src/core/node.js";
 import { nullLogger } from "../src/core/logger.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 import { loadOrCreateToken } from "../src/core/token.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 
@@ -16,6 +17,7 @@ it("wakes an idle native opencode group fallback once with auto-wake off", async
   vi.stubEnv("AGENT_BRIDGE_OPENCODE_SERVER", join(import.meta.dirname, "..", "plugins", "opencode", "dist", "server.mjs"));
   vi.stubEnv("AGENT_BRIDGE_NAME", "opencode-group");
   vi.stubEnv("AGENT_BRIDGE_DASHBOARD", "off");
+  saveSessionParticipation(env.home, { agent: "opencode", nativeSessionId: "opencode-group-thread" }, { automaticHandling: true, inboxAlerts: true });
   const primary = env.node("claude-primary"); await primary.start();
   const prompts: { text: string; noReply: boolean }[] = [];
   plugin = await AgentBridgePlugin({ directory: env.home, client: { session: { promptAsync: async (input: any) => {

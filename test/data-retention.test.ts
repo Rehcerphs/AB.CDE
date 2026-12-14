@@ -48,6 +48,12 @@ const REVIEWED_REMOVALS: Record<string, string[]> = {
   "mcp/rewake.ts": ["rmSync(sessionFile(this.home, this.registered), { force: true })", "rmSync(sessionFile(this.home, this.registered), { force: true })"],
   "network/files.ts": ["rmSync(staging, { recursive: true, force: true })"],
   "cli/smoke.ts": ["rmSync(dir, { recursive: true, force: true })"],
+  // Exclusively opened unpublished state, and a lock checked against its file identity and nonce.
+  "cli/guardian.ts": ["rm(tmp, { force: true })", "unlink(lockPath)"],
+  // Exclusive empty writer lock. The archived participation record is a separate file.
+  "core/session-participation.ts": ["unlinkSync(path)"],
+  // Revocable, registration-bound feature flags only. No chat or task data is stored here.
+  "extensions/sessions.ts": ["unlinkSync(grantPath(home, sessionId))"],
   "cli/reliability.ts": ["rmSync(r, { recursive: true, force: true, maxRetries: 3 })", "rmSync(home, { recursive: true, force: true, maxRetries: 3 })"],
   "cli/reliability-live.ts": ["rmSync(h, { recursive: true, force: true, maxRetries: 3 })"],
   "core/worktree-links.ts": ["unlinkSync(path)", "rmdirSync(path)", "rmSync(probe, { recursive: true, force: true })"],

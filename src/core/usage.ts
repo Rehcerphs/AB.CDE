@@ -519,6 +519,7 @@ async function codexUsage(bin: string, cwd: string, log: Logger): Promise<UsageR
 
 /** `model`: the model the caller would use (opencode: shows whether it is free). */
 export async function readUsage(agent: CodingAgent, bin: string, cwd: string, log: Logger, model: string | null = null): Promise<UsageReport> {
+  if (agent === "dsh") return { agent, lines: ["DSH account usage is unknown; no account endpoint is queried."], limits: [], maxUsedPercent: null };
   try {
     if (agent === "antigravity") return await antigravityUsage(bin, cwd, log);
     if (agent === "muse") return museUsage(resolveHome());

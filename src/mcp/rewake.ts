@@ -10,8 +10,9 @@ import { AGENT_KINDS, BROADCAST, isQuietMessage, type BridgeMessage } from "../c
 import { tokensEqual } from "../core/token.js";
 import { escapeAttr, formatMessage, formatMessages } from "./format.js";
 import { selectForDelivery, unshownMessageNotes } from "./output-bounds.js";
-import type { ClaudeMailScopes } from "./claude-mail-scope.js";
+import { isClaudeScopedTool, type ClaudeMailScopes } from "./claude-mail-scope.js";
 import type { T3SendOutcome } from "../core/t3-chat.js";
+import { claimInboxMessages, type SessionInboxAlerts } from "../core/inbox-alert-policy.js";
 
 /**
  * AB-481: inside a T3 Code chat, Stop-hook and mod wake-ups start turns T3 does not show, so the user never sees
@@ -202,6 +203,7 @@ export class RewakeEndpoint {
     private readonly t3?: T3Delivery,
     /** How long a T3 delivery may take to start a turn (tests shorten it). */
     private readonly t3ConfirmMs = T3_TURN_CONFIRM_MS,
+    private readonly alerts?: SessionInboxAlerts,
   ) {}
 
   /** T3 delivers this session's wake-ups: its T3 chat is known and delivery has not failed. */
@@ -214,7 +216,7 @@ export class RewakeEndpoint {
    * shown (AB-404) or is on its way to its own mod turn.
    */
   private readonly deliverable = (m: BridgeMessage): boolean =>
-    this.shouldWake(m) && !this.oversized?.noted(m.id) && !this.modNoteInFlight(m.id) && !this.t3Pending?.ids.has(m.id) && !this.t3Pending?.notes.has(m.id) &&
+    this.shouldWake(m) && (!this.alerts || this.alerts.policy.inspect(this.alerts.sessionId(), [m], this.alerts.settings()).allowed) && !this.oversized?.noted(m.id) && !this.modNoteInFlight(m.id) && !this.t3Pending?.ids.has(m.id) && !this.t3Pending?.notes.has(m.id) &&
     !this.t3QueuedHeld(m.id);
   /** A message a Stop-hook waiter may wake for: not while T3 delivers this session's wake-ups (AB-481). */
   /** AB-497: held for a turn T3 queued; the hold ends after T3_QUEUED_HOLD_MS. */
@@ -230,7 +232,7 @@ export class RewakeEndpoint {
   private readonly wakeable = (m: BridgeMessage): boolean => this.deliverable(m) && !this.handedNotes.has(m.id);
 
   async start(): Promise<void> {
-    this.server = createServer((req, res) => {
+    this.server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", `http://${HOST}`);
       if (url.pathname === "/mail-scope" && tokensEqual(String(req.headers.authorization ?? "").replace(/^Bearer /, ""), this.secret)) {
         const session = url.searchParams.get("session_id");
@@ -239,7 +241,19 @@ export class RewakeEndpoint {
         }
         res.setHeader("cache-control", "no-store");
         try {
-          const token = this.mailScopes.issue(url.searchParams.get("tool") ?? "", session, url.searchParams.get("agent_id") ?? undefined);
+          const tool = url.searchParams.get("tool") ?? "";
+          const agentId = url.searchParams.get("agent_id") ?? undefined;
+          let token: string | null;
+          if (isClaudeScopedTool(tool) && agentId === undefined && url.searchParams.get("allow_unscoped") === "1") {
+            const children = await this.node.nativeChildren().catch(() => undefined);
+            if (this.retired || session !== this.registered || session !== this.node.currentSessionId) {
+              res.writeHead(409).end(); return;
+            }
+            // MCP rechecks live routes before accepting an unscoped call.
+            token = children?.length === 0 ? null : this.mailScopes.issue(tool, session);
+          } else {
+            token = this.mailScopes.issue(tool, session, agentId);
+          }
           res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token }));
         } catch { res.writeHead(403).end(); }
         return;
@@ -304,7 +318,11 @@ export class RewakeEndpoint {
         .map((note, i) => i < oversized.length ? `${oversizedNoteMarker(oversized[i]!.id)} ${note}` : note),
     ].join("\n\n");
     // A retry carries the notes of the wake-up it repeats: they were never confirmed.
-    const { shown, oversized, deferred } = selectForDelivery(this.node.unread().filter(this.deliverable), render, formatMessage);
+    const selected = selectForDelivery(this.node.unread().filter(this.deliverable), render, formatMessage);
+    const allowed = new Set(claimInboxMessages(this.alerts, [...selected.shown, ...selected.oversized]).map(m => m.id));
+    const shown = selected.shown.filter(m => allowed.has(m.id));
+    const oversized = selected.oversized.filter(m => allowed.has(m.id));
+    const deferred = selected.deferred;
     // Not marked read yet: Claude Code does not always turn a hook's wake-up into a turn. They count as
     // delivered once the session shows activity (confirmDelivery) or, for the mod, once their own prompt
     // runs or the mod acknowledges them; until then a retry or the next poll still gets them. A note for an

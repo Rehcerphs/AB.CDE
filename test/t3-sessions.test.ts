@@ -1,10 +1,10 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { T3_INDEX_MISS_MS, T3_INDEX_MS, T3_PROMPT_JITTER_MS, T3_PROMPT_RETRY_MS, t3FolderKey, t3LocalSessions, t3SessionInfo, transcriptPrompts, type PromptReader } from "../src/core/t3-sessions.js";
-import { UI_PAGE } from "../src/cli/ui-page.js";
 
 // AB-468: the installed T3 store's tables this feature reads (unused columns kept so the reader
 // cannot depend on a trimmed shape), plus an auth table it must never need.
@@ -445,7 +445,7 @@ describe("T3 chats in a shared folder, linked by the session's first prompts (AB
 });
 
 describe("T3 chats on the normal session entries (AB-468)", () => {
-  const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+  const script = dashboardScript;
   function page() {
     const el = (): any => ({ dataset: {}, value: "", checked: false, innerHTML: "", textContent: "", focus: vi.fn(), scrollIntoView: vi.fn(), querySelectorAll: () => [], querySelector: () => null,
       classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn(), contains: () => false }, setAttribute: vi.fn(), parentElement: { addEventListener: vi.fn() }, addEventListener: vi.fn() });

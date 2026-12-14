@@ -46,9 +46,13 @@ const host = { pid: null, peer: "detached-fixture", startedAt: Date.now() };
 it("bounds eight never-resolving admissions below the network timeout and prevents every late launch", async () => {
   const query = neverQuery(); vi.useFakeTimers();
   const outcomes = Array.from({ length: 8 }, (_, i) => handle(request(`held-${i}`)));
-  const rejected = Promise.all(outcomes.map(outcome => expect(outcome).rejects.toThrow("not_started: store reader admission exceeded 10 seconds")));
-  for (let i = 0; i < 20 && !query.started(); i++) await Promise.resolve();
-  expect(query.started()).toBe(true); await vi.advanceTimersByTimeAsync(10_000); await rejected;
+  const settled = Promise.allSettled(outcomes);
+  // Startup performs asynchronous filesystem work before it reaches the held identity query.
+  await vi.waitFor(() => expect(query.started()).toBe(true), { timeout: 4_000, interval: 20 });
+  await vi.advanceTimersByTimeAsync(10_000);
+  for (const outcome of await settled) {
+    expect(outcome).toMatchObject({ status: "rejected", reason: { message: expect.stringContaining("not_started: store reader admission exceeded 10 seconds") } });
+  }
   expect((remote as any).pendingStarts.size).toBe(0); expect((remote as any).records.size).toBe(0);
   await query.release();
   for (let i = 0; i < 8; i++) expect(existsSync(join(home, "jobs", `held-${i}.spec.json`))).toBe(false);

@@ -434,7 +434,12 @@ describe.skipIf(!existsSync(SERVER))("background subagents in job runners", () =
     expect(continued.worktree!.path).toBe(path);
     expect(readFileSync(join(path, "retained-untracked.txt"), "utf8")).toBe("retained worktree bytes");
     writeFileSync(nextRelease, "");
-    expect(await call(session, "wait_for_message", { from: job[0], timeout_sec: 20 })).toContain("fake answer: finished");
+    const waitForJobMail = () => call(session, "wait_for_message", { from: job[0], timeout_sec: 20 });
+    const firstMail = await waitForJobMail();
+    // Cancellation can publish one asynchronous process-association report from the same job.
+    const result = firstMail.includes("Worktree process evidence (association only; no termination attempted)")
+      ? await waitForJobMail() : firstMail;
+    expect(result).toContain("fake answer: finished");
     await waitFor(() => !pidAlive(continued.pid));
     const metadata = new DatabaseSync(join(home,"bridge.db"), {readOnly:true});
     try { expect(Number(metadata.prepare("SELECT COUNT(*) AS n FROM worktree_lease_archive").get()!.n)).toBeGreaterThan(0); }

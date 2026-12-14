@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { BridgeNode } from "../src/core/node.js";
+import { InboxAlertPolicy, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
+import type { CodingAgent } from "../src/core/protocol.js";
 import { BridgeClient } from "../src/core/client.js";
 import { PROTOCOL_VERSION } from "../src/core/constants.js";
 import { nullLogger } from "../src/core/logger.js";
@@ -28,16 +30,26 @@ afterEach(async () => {
 });
 const textOf = (r: any) => r.content.map((c: any) => c.text).join("\n");
 const call = async (c: Client, name: string, args = {}) => textOf(await c.callTool({ name, arguments: args }));
-async function connect(agent: string, name: string, extra = {}) {
+async function connect(agent: CodingAgent, name: string, eligibleBatch: Array<{ id: string; conversationId: string }> = []) {
   const c = new Client({ name: "context-scenario", version: "1" });
   const codexHome = codexHost(c, env.home, agent, name);
   const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER, `--agent=${agent}`], cwd: env.home,
     env: { ...process.env, CODEX_HOME: codexHome, AGENT_BRIDGE_HOME: env.home, CLAUDE_PROJECT_DIR: env.home, AGENT_BRIDGE_NAME: name, AGENT_BRIDGE_DELIVERY: "hooks",
       AGENT_BRIDGE_WAKE_ON_DIRECT: "off", AGENT_BRIDGE_AUTO_WAKE: "off", AGENT_BRIDGE_DASHBOARD: "off",
-      AGENT_BRIDGE_LINGER_SEC: "0", AGENT_BRIDGE_DELEGATE_DEPTH: "0", ...extra } as Record<string, string>, stderr: "ignore" });
+      AGENT_BRIDGE_LINGER_SEC: "0", AGENT_BRIDGE_DELEGATE_DEPTH: "0" } as Record<string, string>, stderr: "ignore" });
   cleanups.push(async () => { const pid = transport.pid; await c.close(); if (pid) await until(() => !pidAlive(pid)); });
   await c.connect(transport);
   await call(c, "peers");
+  const sessionId = `fixture-${name}`;
+  await expect.poll(async () => {
+    await call(c, "hook_event", { event: "SessionStart", session_id: sessionId, cwd: env.home });
+    return call(c, "session_participation", { action: "get" });
+  }, { timeout: 10_000 }).toContain(sessionId);
+  const consent = JSON.parse(await call(c, "session_participation", { action: "options", options: { automaticHandling: true, inboxAlerts: true } }));
+  expect(consent).toMatchObject({ automaticHandling: true, inboxAlerts: true });
+  if (eligibleBatch.length) {
+    expect(new InboxAlertPolicy(env.home).reserve(inboxAlertSessionKey(agent, sessionId), eligibleBatch, { enabled: true }).allowed).toBe(true);
+  }
   return c;
 }
 async function runner(id: string, agent: "codex" | "opencode", supervisor: string) {
@@ -56,7 +68,7 @@ async function runner(id: string, agent: "codex" | "opencode", supervisor: strin
   return { node, job, parent };
 }
 
-it.each(["claude", "codex", "opencode", "antigravity"])("delivers the last real result through the %s supervisor Stop hook", async (agent) => {
+it.each(["claude", "codex", "opencode", "antigravity"] as const)("delivers the last real result through the %s supervisor Stop hook", async (agent) => {
   const sup = await connect(agent, "supervisor");
   const a = await runner("a", "opencode", "supervisor");
   await a.node.send({ to: "supervisor", conversationId: "job-a", body: "REAL_COMPLETION" });
@@ -71,25 +83,27 @@ it.each(["claude", "codex", "opencode", "antigravity"])("delivers the last real 
     await call(sup, "hook_event", { event: "StopFailure" });
     await expect.poll(() => call(sup, "inbox", { mark_read: false }),
       { timeout: 5_000 }).toContain("REAL_COMPLETION");
-    await expect.poll(() => call(sup, "hook_event", { event: "Stop" }),
-      { timeout: 5_000 }).toContain("REAL_COMPLETION");
-    expect(await call(sup, "hook_event", { event: "UserPromptSubmit", stop_hook_active: true })).not.toContain("REAL_COMPLETION");
+    // A failed continuation leaves the body available for explicit inbox retrieval.
+    // An already claimed body is never attached to an automatic hook again.
+    expect(await call(sup, "hook_event", { event: "Stop" })).not.toContain("REAL_COMPLETION");
+    expect(await call(sup, "inbox")).toContain("REAL_COMPLETION");
   }
   await expect.poll(() => call(sup, "inbox", { mark_read: false }),
     { timeout: 5_000 }).not.toContain("REAL_COMPLETION");
 });
 
-it.each(["opencode", "antigravity"])("%s drains 550 queued results across the replay limit while retaining 159 quiet copies", async (agent) => {
+it.each(["opencode", "antigravity"] as const)("%s drains 550 queued results across the replay limit while retaining 159 quiet copies", async (agent) => {
+  const messages = Array.from({ length: 709 }, (_, i) => {
+    const quiet = i < 159;
+    return { id: randomUUID(), recipient: "supervisor", to: "supervisor", from: { id: `job:${i}`, name: `codex-job-${i}`, agent: "codex" as const },
+      body: quiet ? `OBSERVER_${i}` : `RESULT_${i - 159}_END`, conversationId: quiet ? `siblings-${i}:note` : `job-${i}`,
+      replyTo: null, hop: 0, createdAt: Date.now() + i, readAt: null };
+  });
   const store = new MessageStore(env.db, nullLogger);
   try {
-    seedInbox(store, Array.from({ length: 709 }, (_, i) => {
-      const quiet = i < 159;
-      return { id: randomUUID(), recipient: "supervisor", to: "supervisor", from: { id: `job:${i}`, name: `codex-job-${i}`, agent: "codex" as const },
-        body: quiet ? `OBSERVER_${i}` : `RESULT_${i - 159}_END`, conversationId: quiet ? `siblings-${i}:note` : `job-${i}`,
-        replyTo: null, hop: 0, createdAt: Date.now() + i, readAt: null };
-    }));
+    seedInbox(store, messages);
   } finally { store.close(); }
-  const sup = await connect(agent, "supervisor");
+  const sup = await connect(agent, "supervisor", messages.slice(159));
   const seen = new Set<string>();
   for (let i = 0; i < 60; i++) {
     const text = await call(sup, "hook_event", { event: "PostToolUse" });

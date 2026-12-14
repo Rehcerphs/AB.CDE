@@ -1,8 +1,8 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { describe, expect, it, vi } from "vitest";
-import { UI_PAGE } from "../src/cli/ui-page.js";
 
 // AB-249: open questions from delegated jobs show in "Waiting for you" and on the session page.
-const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+const script = dashboardScript;
 const jq = { id: "7d0c5a52-8f4e-4a43-9a43-1f7a0b2c3d4e", kind: "job-question", job: "codex-job-aa11", agent: "codex", owner: "claude-parent",
   recipient: "claude-main", rerouted: true, body: "May I delete <the stale branch>?", createdAt: Date.now() - 120_000, readAt: null };
 const owned = { ...jq, id: "8d0c5a52-8f4e-4a43-9a43-1f7a0b2c3d4e", job: "codex-job-bb22", owner: "other-session", recipient: "other-session", rerouted: false };

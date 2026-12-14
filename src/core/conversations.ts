@@ -558,7 +558,7 @@ export class ConversationIngestor {
       }
       recordJob =
         binding?.job ??
-        (/^(claude|codex|opencode|antigravity|muse)-job-/.test(String(metadata.from_name))
+        (/^(claude|codex|opencode|antigravity|muse|dsh)-job-/.test(String(metadata.from_name))
           ? metadata.from_name
           : recordSession === c.session
             ? recordJob

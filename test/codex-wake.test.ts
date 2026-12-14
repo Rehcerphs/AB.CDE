@@ -1,242 +1,141 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { BridgeConfig } from "../src/core/config.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_CONFIG } from "../src/core/config.js";
+import { InboxAlertPolicy, inboxAlertSessionKey, INBOX_ALERT_INTERVAL_MS as WINDOW } from "../src/core/inbox-alert-policy.js";
 import { nullLogger } from "../src/core/logger.js";
 import type { BridgeNode } from "../src/core/node.js";
 import type { BridgeMessage } from "../src/core/protocol.js";
 import { CodexWaker } from "../src/mcp/codex-wake.js";
-import { until } from "./helpers.js";
 
-/** `codex queue ...` is played by node running a script named "queue" in the node's cwd. */
-function fakeCodex(dir: string, exitCode: number, delayMs: number): void {
-  writeFileSync(
-    join(dir, "queue"),
-    `require("fs").appendFileSync(${JSON.stringify(join(dir, "calls"))}, "x"); setTimeout(() => process.exit(${exitCode}), ${delayMs});`,
-  );
+const queue=vi.hoisted(()=>vi.fn());
+vi.mock("../src/core/delegate.js",()=>({runProcess:queue}));
+const mail=(id:string):BridgeMessage=>({id,recipient:"codex-app",from:{id:"peer",name:"claude-app",agent:"claude"},
+  to:"codex-app",conversationId:id,replyTo:null,hop:0,body:id,createdAt:Date.now(),readAt:null});
+function fakeNode(cwd:string) {
+  return Object.assign(new EventEmitter(),{name:"codex-app",id:"peer-incarnation",cwd,autoWakeEnabled:true,
+    inbox:[] as BridgeMessage[],unread(){return this.inbox;},isNotificationAwaited:(_m:BridgeMessage):boolean=>false});
 }
-
-function fakeNode(cwd: string) {
-  const node = new EventEmitter() as EventEmitter & { autoWakeEnabled: boolean; cwd: string; inbox: BridgeMessage[]; unread: () => BridgeMessage[]; isNotificationAwaited: (m: BridgeMessage) => boolean };
-  node.autoWakeEnabled = true;
-  node.cwd = cwd;
-  Object.assign(node, { name: "codex-app", id: "codex-id" });
-  node.inbox = [];
-  node.unread = () => node.inbox;
-  node.isNotificationAwaited = () => false;
-  return node;
-}
-
-const mail = (id: string): BridgeMessage => ({
-  id,
-  recipient: "codex-app",
-  from: { id: "c", name: "claude-app", agent: "claude" },
-  to: "codex-app",
-  conversationId: id,
-  replyTo: null,
-  hop: 0,
-  body: id,
-  createdAt: Date.now(),
-  readAt: null,
-});
-
-describe("CodexWaker", () => {
-  let dir: string;
-  const calls = () => (existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").length : 0);
-  const cfg = () => ({ codexBin: process.execPath, maxHops: 6 }) as BridgeConfig;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "ab-wake-"));
+describe("CodexWaker bounded session alerts",()=>{
+  let home:string,node:ReturnType<typeof fakeNode>,policy:InboxAlertPolicy,enabled:boolean,session:string|null;
+  let wakers:CodexWaker[];
+  beforeEach(()=>{
+    vi.useFakeTimers();vi.setSystemTime(0);queue.mockReset().mockResolvedValue({code:0,stdout:"",stderr:""});
+    home=mkdtempSync(join(tmpdir(),"ab-wake-"));node=fakeNode(home);policy=new InboxAlertPolicy(home);
+    enabled=true;session=inboxAlertSessionKey("codex","native-thread");wakers=[];
   });
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
+  afterEach(()=>{for(const w of wakers)w.stop();vi.useRealTimers();rmSync(home,{recursive:true,force:true});});
+  function make(settings={},binding=true){
+    const w=new CodexWaker(node as unknown as BridgeNode,{...DEFAULT_CONFIG,...settings},nullLogger,{debounceMs:20,queueTimeoutMs:100},
+      binding?{policy,sessionId:()=>session,settings:()=>({enabled})}:undefined);
+    wakers.push(w);w.setThreadId("native-thread");return w;
+  }
+  function arrive(m:BridgeMessage){node.inbox.push(m);node.emit("message",m);}
+  async function tick(ms=20){await vi.advanceTimersByTimeAsync(ms);}
 
-  it("wakes the fallback master for direct job mail with auto-wake off", async () => {
-    fakeCodex(dir, 0, 0);
-    const node = fakeNode(dir); node.autoWakeEnabled = false;
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("fallback-thread");
-    node.inbox.push({ ...mail("note"), from: { id: "job:1234", name: "codex-job-1234", agent: "codex" }, conversationId: "job-1234:note" });
-    node.emit("message", node.inbox[0]);
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    node.inbox.push({ ...node.inbox[0]!, id: "fallback-note", conversationId: "job-1234:fallback" });
-    node.emit("message", node.inbox[1]);
-    await until(() => calls() === 1);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    expect(node.inbox).toHaveLength(2);
+  it("defaults off without participation binding/grant or exact identity",async()=>{
+    const w=make({wakeOnDirect:true},false);arrive(mail("one"));w.setActivity("idle");await tick(WINDOW*10);
+    expect(queue).not.toHaveBeenCalled();w.stop();enabled=false;
+    const next=make();arrive(mail("two"));await tick();expect(queue).not.toHaveBeenCalled();
+    enabled=true;session=null;next.refreshAlerts();await tick();expect(queue).not.toHaveBeenCalled();
+    session=inboxAlertSessionKey("codex","native-thread");next.refreshAlerts();await tick();expect(queue).toHaveBeenCalledOnce();
   });
-
-  it("wakes direct named mail with global auto-wake off, and leaves other targets and quiet mail alone", async () => {
-    fakeCodex(dir, 0, 0);
-    const node = fakeNode(dir); node.autoWakeEnabled = false;
-    const waker = new CodexWaker(node as unknown as BridgeNode, { ...cfg(), wakeOnDirect: true }, nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    for (const m of [{ ...mail("kind"), to: "codex" },
-      { ...mail("quiet"), conversationId: "siblings-id:note" }, { ...mail("hop"), hop: 6 }]) {
-      node.inbox.push(m); node.emit("message", m);
+  it("batches arrivals and never re-alerts unchanged unread IDs on repeated idle/hooks/waits",async()=>{
+    const w=make();arrive(mail("one"));arrive(mail("two"));arrive(mail("one"));await tick();
+    for(let i=0;i<100;i++){w.setActivity("busy");w.setActivity("idle");node.emit("notification_waits_changed");node.emit("message",node.inbox[0]);}
+    await tick(WINDOW*20);expect(queue).toHaveBeenCalledOnce();expect(node.inbox).toHaveLength(3);
+    expect(queue.mock.calls[0]![0].args).toEqual(expect.arrayContaining(["queue","--thread","native-thread"]));
+  });
+  it("deduplicates the exact in-flight idle-hook loop after queue acceptance",async()=>{
+    let finish!:(value:unknown)=>void;queue.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    const w=make();arrive(mail("one"));await tick();w.setActivity("busy");w.setActivity("idle");node.emit("notification_waits_changed");
+    finish({code:0,stdout:"",stderr:""});await tick(WINDOW*20);expect(queue).toHaveBeenCalledOnce();
+  });
+  it("queued wake reserves only; a subsequent hook can claim attachment once after restart",async()=>{
+    const w=make();arrive(mail("one"));await tick();w.stop();
+    policy=new InboxAlertPolicy(home);
+    expect(policy.claimDelivery(session,["one"],{enabled:true})).toEqual(["one"]);
+    expect(new InboxAlertPolicy(home).claimDelivery(session,["one"],{enabled:true})).toEqual([]);
+    const restarted=make();restarted.setActivity("idle");await tick(WINDOW*3);expect(queue).toHaveBeenCalledOnce();
+  });
+  it("rejects a display name, other agent or different native-thread binding before reservation",async()=>{
+    const w=make();arrive(mail("one"));
+    for(const key of [node.name,inboxAlertSessionKey("claude","native-thread"),inboxAlertSessionKey("codex","different-thread")]){
+      session=key;w.refreshAlerts();await tick(WINDOW);expect(queue).not.toHaveBeenCalled();
     }
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    node.inbox.push(mail("direct")); node.emit("message", node.inbox.at(-1));
-    await until(() => calls() === 1);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    expect(node.autoWakeEnabled).toBe(false);
+    session=inboxAlertSessionKey("codex","native-thread");w.refreshAlerts();await tick();expect(queue).toHaveBeenCalledOnce();
   });
-
-  it("wakes broadcasts on a secondary with direct wake enabled and global auto-wake off", async () => {
-    fakeCodex(dir, 0, 0);
-    const node = fakeNode(dir); node.autoWakeEnabled = false;
-    const settings = { ...cfg(), wakeOnDirect: false };
-    const waker = new CodexWaker(node as unknown as BridgeNode, settings, nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("secondary-thread");
-    node.inbox.push({ ...mail("broadcast"), to: "*" }); node.emit("message", node.inbox[0]);
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    settings.wakeOnDirect = true; waker.setActivity("idle");
-    await until(() => calls() === 1);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    expect(node.autoWakeEnabled).toBe(false);
-    expect(node.inbox).toHaveLength(1);
+  it("overlapping wakers and another notification path cannot double-charge/double-queue a batch",async()=>{
+    const first=make(),second=make();arrive(mail("one"));await tick();
+    expect(queue).toHaveBeenCalledOnce();
+    expect(new InboxAlertPolicy(home).reserve(session,node.inbox,{enabled:true})).toEqual({allowed:false,reason:"seen"});
+    first.setActivity("idle");second.setActivity("idle");await tick(WINDOW*2);expect(queue).toHaveBeenCalledOnce();
   });
-
-  it("direct wake disabled stays idle and busy direct wake waits for idle", async () => {
-    fakeCodex(dir, 0, 0);
-    const node = fakeNode(dir); node.autoWakeEnabled = false;
-    const settings = { ...cfg(), wakeOnDirect: false };
-    const waker = new CodexWaker(node as unknown as BridgeNode, settings, nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1"); node.inbox.push(mail("direct")); node.emit("message", node.inbox[0]);
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    settings.wakeOnDirect = true; waker.setActivity("busy"); node.emit("message", node.inbox[0]);
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    waker.setActivity("idle"); await until(() => calls() === 1);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
+  it("new incarnations do not inherit opt-in and revocation without refresh still suppresses cooldown delivery",async()=>{
+    const w=make();arrive(mail("one"));await tick();arrive(mail("two"));
+    enabled=false;session=inboxAlertSessionKey("codex","new-native-thread");w.setThreadId("new-native-thread");await tick(WINDOW);expect(queue).toHaveBeenCalledOnce();
+    w.refreshAlerts();await tick();expect(queue).toHaveBeenCalledOnce();
+    enabled=true;w.refreshAlerts();await tick();expect(queue).toHaveBeenCalledTimes(2);
   });
-
-  it("does not schedule a wake for a quiet sibling observer copy, including on an idle report", () => {
-    const node = fakeNode(dir);
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push({ ...mail("m1"), conversationId: "siblings-conversation:note" });
-    node.emit("message", node.inbox[0]);
-    waker.setActivity("idle");
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    expect(calls()).toBe(0);
+  it("learning the native thread after arrival schedules exactly once",async()=>{
+    const w=make();w.setThreadId(null);arrive(mail("one"));await tick();expect(queue).not.toHaveBeenCalled();
+    w.setThreadId("native-thread");await tick();expect(queue).toHaveBeenCalledOnce();
   });
-
-  it("wakes again when the queued turn ended while `codex queue` was still running and mail is left", async () => {
-    fakeCodex(dir, 0, 200);
-    const node = fakeNode(dir);
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push(mail("m1"));
-    node.emit("message", node.inbox[0]);
-    await until(() => calls() === 1, 5_000);
-    // The queued turn runs and ends before the queue command returns; new mail arrived meanwhile.
-    waker.setActivity("busy");
-    node.inbox.splice(0, 1, mail("m2"));
-    node.emit("message", node.inbox[0]);
-    waker.setActivity("idle");
-    await until(() => calls() === 2, 6_000);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
+  it("caps a rollback deadline within Node's timer range instead of overflowing to a polling loop",async()=>{
+    vi.setSystemTime(10_000_000_000);const w=make();arrive(mail("one"));await tick();
+    vi.setSystemTime(0);const timers=vi.spyOn(globalThis,"setTimeout");
+    try {
+      arrive(mail("two"));expect(timers.mock.calls.at(-1)![1]).toBe(2_147_483_647);
+      await tick(WINDOW);expect(queue).toHaveBeenCalledOnce();
+    } finally {timers.mockRestore();w.stop();}
   });
-
-  it("a failed queue call does not overwrite a busy state reported meanwhile", async () => {
-    fakeCodex(dir, 1, 200);
-    const node = fakeNode(dir);
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push(mail("m1"));
-    node.emit("message", node.inbox[0]);
-    await until(() => calls() === 1, 5_000);
-    waker.setActivity("busy"); // the user started a turn
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    expect((waker as unknown as { state: string }).state).toBe("busy");
-    // Mail for a busy session must not trigger a wake-up.
-    node.inbox.push(mail("m2"));
-    node.emit("message", node.inbox[1]);
-    await new Promise((r) => setTimeout(r, 80));
-    expect(calls()).toBe(1);
+  it.each(["failure","unknown"])("charges %s queue attempts durably without retry",async outcome=>{
+    if(outcome==="failure")queue.mockResolvedValue({code:1,stdout:"",stderr:"fake failure"});
+    else queue.mockRejectedValue(new Error("unknown timeout outcome"));
+    const w=make();arrive(mail("one"));await tick();w.stop();policy=new InboxAlertPolicy(home);
+    const restarted=make();restarted.setActivity("idle");
+    for(let i=0;i<10;i++)node.emit("message",node.inbox[0]);await tick(WINDOW*20);expect(queue).toHaveBeenCalledOnce();
   });
-
-  it("does not retry a failing queue call on its own", async () => {
-    fakeCodex(dir, 1, 0);
-    const node = fakeNode(dir);
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push(mail("m1"));
-    node.emit("message", node.inbox[0]);
-    await until(() => calls() === 1, 5_000);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    await new Promise((r) => setTimeout(r, 80));
-    expect(calls()).toBe(1);
+  it("defers concurrent arrivals to a five-minute batch across restart",async()=>{
+    let finish!:(value:unknown)=>void;queue.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    const w=make();arrive(mail("one"));await tick();arrive(mail("two"));arrive(mail("three"));
+    w.setActivity("idle");finish({code:0,stdout:"",stderr:""});await tick(1);
+    w.stop();policy=new InboxAlertPolicy(home);const restarted=make();restarted.setActivity("idle");
+    await tick(WINDOW-2);expect(queue).toHaveBeenCalledOnce();await tick(1);expect(queue).toHaveBeenCalledTimes(2);
+    restarted.setActivity("idle");await tick(WINDOW*5);expect(queue).toHaveBeenCalledTimes(2);
   });
-
-  it("allows later mail after queue acceptance without inventing permanent host activity", async () => {
-    fakeCodex(dir, 0, 0);
-    const node = fakeNode(dir);
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push(mail("first")); node.emit("message", node.inbox[0]);
-    await until(() => calls() === 1);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    await new Promise(resolve => setTimeout(resolve, 80));
-    expect(calls()).toBe(1); // No autonomous retry of unconsumed mail.
-    node.inbox.push(mail("later")); node.emit("message", node.inbox[1]);
-    await until(() => calls() === 2);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    waker.setActivity("busy");
-    node.inbox.push(mail("reported-busy")); node.emit("message", node.inbox[2]);
-    await new Promise(resolve => setTimeout(resolve, 80));
-    expect(calls()).toBe(2);
+  it("mutes at three unanswered attempts; only confirmed manual inbox consumption unmutes",async()=>{
+    const w=make();arrive(mail("one"));await tick();
+    for(const id of ["two","three"]){arrive(mail(id));await tick(WINDOW);}
+    arrive(mail("four"));for(let i=0;i<10;i++)w.setActivity("idle");await tick(WINDOW*5);expect(queue).toHaveBeenCalledTimes(3);
+    node.inbox.shift();w.setActivity("busy");w.setActivity("idle");await tick(WINDOW);expect(queue).toHaveBeenCalledTimes(3);
+    expect(policy.recordManualConsumption(session,["one"])).toBe(true);w.refreshAlerts();await tick();expect(queue).toHaveBeenCalledTimes(4);
   });
-
-  it("catches later mail that arrives before queue exit without host activity hooks", async () => {
-    const release = join(dir, "release");
-    writeFileSync(join(dir, "queue"), `const fs=require('fs');fs.appendFileSync(${JSON.stringify(join(dir, "calls"))},'x');setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))process.exit(0);},20);`);
-    const node = fakeNode(dir);
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push(mail("first")); node.emit("message", node.inbox[0]);
-    await until(() => calls() === 1);
-    // The native turn consumed first mail, but its queue command has not exited yet.
-    // No hooks report activity: new arrivals must be caught when that command settles.
-    node.inbox.splice(0, 1, mail("later")); node.emit("message", node.inbox[0]);
-    expect((waker as unknown as { inFlight: boolean }).inFlight).toBe(true);
-    expect(calls()).toBe(1);
-    writeFileSync(release, "");
-    await until(() => calls() === 2);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    expect(node.inbox[0]!.body).toBe("later");
+  it("rechecks opt-out at debounce/cooldown and retains the budget",async()=>{
+    const w=make();arrive(mail("one"));enabled=false;await tick();expect(queue).not.toHaveBeenCalled();
+    enabled=true;w.refreshAlerts();await tick();expect(queue).toHaveBeenCalledOnce();
+    arrive(mail("two"));enabled=false;w.refreshAlerts();await tick(WINDOW*2);expect(queue).toHaveBeenCalledOnce();
+    enabled=true;w.refreshAlerts();await tick();expect(queue).toHaveBeenCalledTimes(2);
   });
-
-  it("queues an awaited reply with auto-wake off and leaves mail unread if queuing fails", async () => {
-    fakeCodex(dir, 1, 0);
-    const node = fakeNode(dir); node.autoWakeEnabled = false;
-    node.isNotificationAwaited = (m) => m.id === "awaited";
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push(mail("unrelated")); node.emit("message", node.inbox[0]);
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    node.inbox.push(mail("awaited")); node.emit("message", node.inbox[1]);
-    await until(() => calls() === 1);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    expect(node.inbox).toHaveLength(2); expect(node.autoWakeEnabled).toBe(false);
+  it("keeps quiet receipts/notes/progress, hops and unrelated kind mail silent",async()=>{
+    node.autoWakeEnabled=false;const w=make({wakeOnDirect:true});
+    for(const conversationId of ["x:ack","x:note","files-progress-1"])arrive({...mail(conversationId),conversationId});
+    arrive({...mail("hop"),hop:DEFAULT_CONFIG.maxHops});arrive({...mail("kind"),to:"codex"});
+    w.setActivity("idle");await tick(WINDOW);expect(queue).not.toHaveBeenCalled();arrive(mail("direct"));await tick();expect(queue).toHaveBeenCalledOnce();
   });
-
-  it("rechecks restored subscriptions on identity changes and keeps quiet and hop guards", async () => {
-    fakeCodex(dir, 0, 0);
-    const node = fakeNode(dir); node.autoWakeEnabled = false;
-    const waker = new CodexWaker(node as unknown as BridgeNode, cfg(), nullLogger, { debounceMs: 20, queueTimeoutMs: 2_000 });
-    waker.setThreadId("thread-1");
-    node.inbox.push({ ...mail("awaited"), hop: 6 }, { ...mail("awaited"), conversationId: "files-progress-id" });
-    node.isNotificationAwaited = () => true;
-    node.emit("notification_waits_changed");
-    expect((waker as unknown as { timer: unknown }).timer).toBeNull();
-    node.inbox.push(mail("awaited")); node.emit("notification_waits_changed");
-    await until(() => calls() === 1);
-    await until(() => !(waker as unknown as { inFlight: boolean }).inFlight);
-    expect(node.inbox).toHaveLength(3);
+  it.each(["awaited","fallback","broadcast"])("preserves %s routing only with explicit opt-in",async route=>{
+    node.autoWakeEnabled=false;const w=make({wakeOnDirect:route==="broadcast"});const m=mail("one");
+    if(route==="awaited")node.isNotificationAwaited=()=>true;
+    if(route==="fallback"){m.from.id="job:123";m.conversationId="job-123:fallback";}
+    if(route==="broadcast")m.to="*";
+    arrive(m);await tick();expect(queue).toHaveBeenCalledOnce();w.setActivity("idle");await tick(WINDOW*3);expect(queue).toHaveBeenCalledOnce();
   });
-
+  it("retains a busy hook report on failure and stop removes pending timers/listeners",async()=>{
+    let finish!:(value:unknown)=>void;queue.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    const w=make();arrive(mail("one"));await tick();w.setActivity("busy");finish({code:1,stdout:"",stderr:""});await tick();
+    arrive(mail("two"));await tick(WINDOW*2);expect(queue).toHaveBeenCalledOnce();w.setActivity("idle");w.stop();await tick(WINDOW*2);
+    expect(queue).toHaveBeenCalledOnce();expect(node.listenerCount("message")).toBe(0);
+  });
 });

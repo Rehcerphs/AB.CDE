@@ -11,7 +11,7 @@ export const historyFiltersSchema = z.object({
     .describe("Session peer name or CLI session id, e.g. \"codex-myrepo\""),
   job: z.string().min(1).max(HISTORY_FILTER_ID_CHARS).optional()
     .describe("Delegated job name, e.g. \"codex-job-1a2b3c4d\"; includes runs and native transcript"),
-  agent: z.enum(["claude", "codex", "opencode", "antigravity", "muse", "other"]).optional().describe("Only records of this agent kind"),
+  agent: z.enum(["claude", "codex", "opencode", "antigravity", "muse", "dsh", "other"]).optional().describe("Only records of this agent kind"),
   kind: z.enum(["message", "run", "decision", "transcript", "approval", "progress", "report", "question"]).optional()
     .describe("message: bridge mail; run: delegated run logs; decision: owner decisions (all revisions); transcript: native CLI chats; approval: permission requests; progress: job progress notes; report: job reports and snapshots, including still-running jobs (check job status before treating a hit as final); question: owner questions/answers"),
   since: dateFilter.optional().describe("Earliest time: epoch ms or ISO 8601 with offset, e.g. \"2026-10-14T00:00:00+09:00\""),

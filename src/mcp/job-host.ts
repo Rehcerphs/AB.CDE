@@ -46,6 +46,8 @@ const DETACH_LAUNCHER = "const c=require('node:child_process').spawn(process.exe
 
 /** Everything a runner needs to run one job (written by the server next to the state file). */
 export interface RunnerSpec {
+  /** Originating authenticated Bridge peer id; legacy specs have no consent. */
+  originSessionId?: string;
   home: string;
   target: CodingAgent;
   /** This turn's arguments, and the job's original ones (follow-ups within the runner continue from them). */
@@ -227,6 +229,7 @@ export class JobRunners implements JobHost {
       assertStoreUpgrade(this.home, "json", 0, JSON_STORE_VERSION);
       const full: RunnerSpec = {
         ...spec,
+        originSessionId: this.node.id,
         home: this.home,
         job: {
           id: job.id,

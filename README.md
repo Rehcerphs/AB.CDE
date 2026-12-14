@@ -20,13 +20,13 @@ Choose a harness and active project on **Agents**, then open the exact chat you 
 
 ### Send a message
 
-**Communication** keeps drafts by recipient so you can switch between chats without losing your place. A send receipt shows that Bridge stored the message. For older messages, the timestamp includes the date.
+**Communication** keeps drafts by recipient so you can switch between chats without losing your place. A send receipt shows that Bridge stored the message. For older messages, the timestamp includes the date. Choose **Inbox** and select a session to see incoming messages without marking them read.
 
 ![Communication page showing a conversation, recipient selector, and message draft](docs/images/abcde/communication.jpg)
 
 ### Follow a run
 
-**Tasks** shows recorded runs, their status and owner, and older history. Open a run to see its details or message a local owner. **Context** offers read-only views for sessions you explicitly enable. **Workspace** groups connected project folders in your browser.
+**Tasks** shows recorded runs, their status and owner, and older history. Open a run to see its details or message a local owner. **Collaboration** links project folders and controls read-only context sharing for selected sessions. **Workspace** shows file and folder references, Git changes and worktrees.
 
 ![Tasks page showing a running review, its owner, and completed runs](docs/images/abcde/tasks.jpg)
 
@@ -35,7 +35,7 @@ Choose a harness and active project on **Agents**, then open the exact chat you 
 Use **Node.js 24 or newer** and clone the dashboard review branch, which contains the Expo app and preview script.
 
 ```sh
-git clone --branch review/06-context-workspace --single-branch https://github.com/Rehcerphs/AB.CDE.git
+git clone --branch review/07-abcde-0.34.0 --single-branch https://github.com/Rehcerphs/AB.CDE.git
 cd AB.CDE
 npm ci
 npm run build:dashboard

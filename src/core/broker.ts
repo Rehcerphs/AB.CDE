@@ -7,6 +7,9 @@ import { historySearchSchema } from "./history.js";
 import { ReadJournal } from "./read-journal.js";
 import { recordStorePeer, refreshStorePeerIdentities, validStoreCapabilities } from "./store-compatibility.js";
 import { randomUUID } from "node:crypto";
+import { readSessionParticipation, saveSessionParticipation, disconnectNativeSession, cancelNativeSessionWaits } from "./session-participation.js";
+import { revokeSessionExtensions } from "../extensions/sessions.js";
+import { InboxAlertPolicy, inboxAlertSessionKey } from "./inbox-alert-policy.js";
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { readMusePrivateJson, readMusePrivateJsonAsync, writeMusePrivateJsonAsync } from "./muse-context.js";
 import { ownProcessIdentity, processIdentity, readProcessIdentities } from "./process-identity.js";
@@ -564,6 +567,30 @@ export class Broker {
           limit: z.number().int().min(1).max(PROJECT_JOB_SUMMARY_PAGE_MAX).optional() }).strict().parse(a ?? {});
         return pageProjectJobSummaries(await this.projectJobRecords(c), args);
       },
+      sessionParticipation: (c, a) => {
+        const args = z.object({ peerId: z.string().min(1), action: z.enum(["disconnect", "options"]),
+          options: z.object({ acceptingJobs: z.boolean().optional(), automaticHandling: z.boolean().optional(), inboxAlerts: z.boolean().optional(), wakeMode: z.enum(["notice", "direct"]).optional() }).strict().optional() }).strict().parse(a);
+        const target = [...this.conns].find(conn => conn.peer?.id === args.peerId);
+        const peer = target?.peer;
+        if (!target || !peer?.sessionId || peer.jobAgent || peer.subagent || peer.agent === "other") throw new BridgeError("bad_request", "An exact live native session is required.");
+        if (c.peer && c.peer.id !== peer.id) throw new BridgeError("unauthorized", "A session may change only its own participation.");
+        const home = this.networking?.home ?? (this.jobsPath ? dirname(this.jobsPath) : null);
+        if (!home) throw new BridgeError("bad_request", "Participation store unavailable.");
+        const identity = { agent: peer.agent, nativeSessionId: peer.sessionId };
+        if (args.action === "options") {
+          const before = readSessionParticipation(home, identity);
+          const after = saveSessionParticipation(home, identity, args.options ?? {});
+          if (!before.inboxAlerts && after.inboxAlerts) new InboxAlertPolicy(home).resetUnanswered(inboxAlertSessionKey(peer.agent, peer.sessionId));
+          return after;
+        }
+        // Persist before unregistering. Closing only this authenticated socket
+        // leaves the shared listener, running work and other sessions intact.
+        disconnectNativeSession(home, identity);
+        revokeSessionExtensions(home, peer.id);
+        cancelNativeSessionWaits(home, identity, peer.name);
+        target.socket.destroy();
+        return readSessionParticipation(home, identity);
+      },
       coordinatorAvailability: (c, a) => {
         const args = z.object({ name: z.string().optional(), unavailable: z.boolean() }).strict().parse(a);
         if (!c.peer && !args.name) throw new BridgeError("bad_request", "A coordinator name is required.");
@@ -580,6 +607,12 @@ export class Broker {
         const targetConn = this.connByName(parsed.data.to), target = targetConn?.peer;
         if (!target || !targetConn) throw new BridgeError("unknown_target", "The target must be an exact live local session name.");
         if (!this.jobsPath) throw new BridgeError("bad_request", "The job registry is unavailable.");
+        const assertAcceptingJobs = () => {
+          if (!target.sessionId || !readSessionParticipation(dirname(this.jobsPath!), { agent: target.agent, nativeSessionId: target.sessionId }).acceptingJobs) {
+            throw new BridgeError("unauthorized", "The receiving native session has not opted in to accepting jobs.");
+          }
+        };
+        assertAcceptingJobs();
         const registration = (peer: PeerInfo) => ({ id: peer.id, name: peer.name, sessionId: peer.sessionId, cwd: peer.cwd });
         const sourceRegistration = registration(source), targetRegistration = registration(target);
         // Authentication alone does not prime this broker's foreign-PID cache.
@@ -589,6 +622,7 @@ export class Broker {
         for (const deadline = Date.now() + HANDOFF_LOCK_WAIT_MS; ; await delay(HANDOFF_LOCK_RETRY_MS)) {
           this.assertHandoffRegistration(c, source, sourceRegistration);
           this.assertHandoffRegistration(targetConn, target, targetRegistration);
+          assertAcceptingJobs();
           // Project roles/grants and registry authority may have changed while
           // waiting. Recompute them immediately before the synchronous commit.
           this.jobsForDispatch = null;

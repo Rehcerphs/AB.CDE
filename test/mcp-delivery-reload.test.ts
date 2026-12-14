@@ -3,8 +3,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { InboxAlertPolicy, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
 
 const SERVER = join(import.meta.dirname, "..", "plugins", "claude", "dist", "server.mjs");
 let home: string;
@@ -112,13 +114,27 @@ describe.skipIf(!existsSync(SERVER))("stdio message wait recovery", () => {
   it("pushes a matching notification through the channel with global and direct wake off", async () => {
     const sender = await connect("sender");
     const listener = await connect("listener", "claude", "channel");
+    const sessionId = "channel-listener-fixture";
+    // Launch inspection can outlast the first hook budget on Windows.
+    await expect.poll(async () => {
+      await call(listener, "hook_event", { event: "SessionStart", session_id: sessionId, cwd: home });
+      return await call(listener, "session_participation", { action: "get" });
+    }, { timeout: 10_000 }).toContain(sessionId);
+    const consent = JSON.parse(await call(listener, "session_participation", {
+      action: "options", options: { automaticHandling: true, inboxAlerts: true },
+    }));
+    expect(consent).toMatchObject({ automaticHandling: true, inboxAlerts: true, identity: { nativeSessionId: sessionId } });
+    const direct = { id: randomUUID(), conversationId: "awaited-thread" };
+    const queued = { id: randomUUID(), conversationId: "queued-thread" };
+    // Both deliveries exercise the same reserved batch without removing the cooldown.
+    expect(new InboxAlertPolicy(home).reserve(inboxAlertSessionKey("claude", sessionId), [direct, queued], { enabled: true }).allowed).toBe(true);
     const pushed: string[] = [];
     listener.setNotificationHandler(z.object({ method: z.literal("notifications/claude/channel"), params: z.any() }),
       (notification) => { pushed.push(notification.params.content); });
     await call(listener, "wait_for_message", { from: "sender", conversation_id: "awaited-thread", mode: "notify" });
     // An agent-kind envelope normally cannot use direct wake. Only this subscription permits it.
     await call(sender, "send", { to: "claude", conversation_id: "unrelated-thread", message: "unrelated mail" });
-    await call(sender, "send", { to: "claude", conversation_id: "awaited-thread", message: "channel answer" });
+    await call(sender, "send", { to: "claude", conversation_id: direct.conversationId, message: "channel answer", message_id: direct.id });
     await until(() => pushed.length > 0);
     expect(pushed).toEqual(["channel answer"]);
     await until(async () => !(await call(listener, "peers")).includes("Notification wait"));
@@ -126,7 +142,7 @@ describe.skipIf(!existsSync(SERVER))("stdio message wait recovery", () => {
     expect(inbox).toContain("unrelated mail"); expect(inbox).not.toContain("channel answer");
     // Muted mail already queued before registration is delivered through the channel once,
     // rather than being acknowledged in both the tool result and a channel notification.
-    await call(sender, "send", { to: "claude", conversation_id: "queued-thread", message: "queued channel answer" });
+    await call(sender, "send", { to: "claude", conversation_id: queued.conversationId, message: "queued channel answer", message_id: queued.id });
     await until(async () => (await call(listener, "inbox", { mark_read: false })).includes("queued channel answer"));
     const registration = await call(listener, "wait_for_message", { from: "sender", conversation_id: "queued-thread", mode: "notify" });
     expect(registration).not.toContain("queued channel answer");

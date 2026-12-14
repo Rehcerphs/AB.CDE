@@ -1,8 +1,8 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { describe, expect, it, vi } from "vitest";
-import { UI_PAGE } from "../src/cli/ui-page.js";
 import { markRemoteDashboard } from "../src/network/dashboard-projection.js";
 
-const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+const script = dashboardScript;
 function page() {
   const elements = new Map<string, any>();
   const element = (id: string): any => {

@@ -17,6 +17,7 @@ import type { CodingAgent } from "../src/core/protocol.js";
 import { migrateJobArchives } from "../src/core/job-archive-migration.js";
 import { JSON_STORE_VERSION } from "../src/core/json-store.js";
 import { refreshStorePeerIdentities } from "../src/core/store-compatibility.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -223,8 +224,19 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
   } catch (error) { responses.push({ at: Date.now(), name, args, error: String(error) }); throw error; }
 }
 
+async function handoffTarget(agent: CodingAgent) {
+  const name = "claude-target";
+  const nativeSessionId = `fixture-${name}`;
+  const target = await session(name, agent);
+  const started = await call(target, "hook_event", { event: "SessionStart", session_id: nativeSessionId, cwd: env.home });
+  expect(started.error).toBeFalsy();
+  expect((await broker.peers()).find(peer => peer.name === name)).toMatchObject({ agent, sessionId: nativeSessionId });
+  saveSessionParticipation(env.home, { agent, nativeSessionId }, { acceptingJobs: true });
+  return target;
+}
+
 it("hands off a blocking ask without returning results or notes to the old caller", async () => {
-  const source = await session("codex-source", "codex", true), target = await session("claude-target", "claude");
+  const source = await session("codex-source", "codex", true), target = await handoffTarget("claude");
   const release = join(env.home, "release"), linkFile = join(env.home, "link.json"); releases.push(release);
   const ready = created(linkFile);
   const pending = call(source, "spawn", { wait: true, agent: "claude", prompt: `release=${release} link=${linkFile} blocking work`, title: "Blocking inherited job" });
@@ -258,7 +270,7 @@ it.each([
   ["codex", "claude", false], ["codex", "claude", true], ["opencode", "codex", false], ["codex", "opencode", false],
   ["antigravity", "opencode", false], ["codex", "antigravity", false],
 ] as const)("hands off %s to %s (inline=%s), delivers once and retains master controls", async (fromAgent, toAgent, inline) => {
-  const source = await session("codex-source", fromAgent, inline), target = await session("claude-target", toAgent);
+  const source = await session("codex-source", fromAgent, inline), target = await handoffTarget(toAgent);
   const observer = env.node("observer", "opencode"); fixtureNodes.push(observer); await observer.start();
   const release = join(env.home, "release"), linkFile = join(env.home, "link.json"); releases.push(release);
   const ready = created(linkFile);

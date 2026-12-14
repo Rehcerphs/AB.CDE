@@ -5,3 +5,8 @@ node_modules
 test/.storage-*/
 coverage/
 .opencode/
+
+# Local build output and migration bundles
+/plugins/*/dist/
+/AB-CDE-migration/
+/test/.doctor-*/

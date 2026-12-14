@@ -5,12 +5,14 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { codexHost, until } from "./helpers.js";
 import { captureFixtureBroker } from "./fixture-teardown.js";
 import { fixtureProcessExists } from "./fixture-process-generation.js";
+import { InboxAlertPolicy, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
 
 /** Runs the bundled plugin server (npm run build first) for all five CLI kinds. */
 const SERVER = join(import.meta.dirname, "..", "plugins", "claude", "dist", "server.mjs");
@@ -63,6 +65,7 @@ describe.skipIf(!existsSync(SERVER))("bundled MCP server end-to-end", () => {
   let antigravity: Client;
   let opencode: Client;
   let muse: Client;
+  const questionId = randomUUID(), stopMailId = randomUUID();
 
   beforeAll(async () => {
     claude = await spawnAgent("claude", "claude-e2e");
@@ -71,6 +74,13 @@ describe.skipIf(!existsSync(SERVER))("bundled MCP server end-to-end", () => {
     opencode = await spawnAgent("opencode", "opencode-e2e");
     muse = await spawnAgent("muse", "muse-e2e");
     await waitFor(async () => textOf(await claude.callTool({ name: "peers", arguments: {} })).includes("codex-e2e"));
+    const optIn = await codex.callTool({ name: "session_participation", arguments: {
+      action: "options", options: { automaticHandling: true, inboxAlerts: true },
+    } });
+    expect(optIn.isError, textOf(optIn)).not.toBe(true);
+    // One alert reservation supplies both fixture messages without bypassing the cooldown.
+    const messages = [questionId, stopMailId].map(id => ({ id, conversationId: "fixture-hook-mail" }));
+    expect(new InboxAlertPolicy(home).reserve(inboxAlertSessionKey("codex", "fixture-codex-e2e"), messages, { enabled: true }).allowed).toBe(true);
   }, 30_000);
 
   afterAll(async () => {
@@ -119,9 +129,9 @@ describe.skipIf(!existsSync(SERVER))("bundled MCP server end-to-end", () => {
     expect((await muse.listTools()).tools.map(t => t.name).sort()).toEqual(x);
     for (const client of [claude, codex, opencode, antigravity, muse]) {
       expect(client.getInstructions()).toContain("Any CLI can delegate to any CLI, including its own kind.");
-      expect(client.getInstructions()).toContain('"spawn" (required agent: claude, codex, opencode, antigravity, muse)');
+      expect(client.getInstructions()).toContain('"spawn" (required agent: claude, codex, opencode, antigravity, muse, dsh)');
     }
-    expect(x).toEqual(["ask_owner", "auto_wake", "cancel_subagent", "cancel_transfer", "coordinator_availability", "dashboard", "decide", "decisions", "fetch_files", "get_conversation", "handoff_subagents", "health", "hook_event", "inbox", "job_checklist", "list_models", "max_subagents", "message_subagent", "network_status", "pause_subagent", "peers", "project_checklist", "project_main", "resource_slots", "resume_subagent", "search_history", "send", "send_files", "send_status", "set_job_outcome", "spawn", "usage_limits", "wait_for_message", "withdraw_owner_question"]);
+    expect(x).toEqual(["ask_owner", "auto_wake", "cancel_subagent", "cancel_transfer", "coordinator_availability", "dashboard", "decide", "decisions", "fetch_files", "get_conversation", "handoff_subagents", "health", "hook_event", "inbox", "job_checklist", "list_models", "max_subagents", "message_subagent", "network_status", "pause_subagent", "peers", "project_checklist", "project_main", "resource_slots", "resume_subagent", "search_history", "send", "send_files", "send_status", "session_participation", "set_job_outcome", "spawn", "usage_limits", "wait_for_message", "withdraw_owner_question"]);
   });
 
   it("declares the Claude channel capability only for Claude", () => {
@@ -151,7 +161,7 @@ describe.skipIf(!existsSync(SERVER))("bundled MCP server end-to-end", () => {
   });
 
   it("round-trips a question and a threaded answer", async () => {
-    const sent = textOf(await claude.callTool({ name: "send", arguments: { to: "codex", message: "What is 2+2?" } }));
+    const sent = textOf(await claude.callTool({ name: "send", arguments: { to: "codex", message: "What is 2+2?", message_id: questionId } }));
     expect(sent).toContain("codex-e2e");
     const id = /Message (\S+) sent/.exec(sent)![1]!;
 
@@ -171,7 +181,7 @@ describe.skipIf(!existsSync(SERVER))("bundled MCP server end-to-end", () => {
 
   it("auto-wake turns a Stop into a continuation", async () => {
     await codex.callTool({ name: "auto_wake", arguments: { enabled: true } });
-    await claude.callTool({ name: "send", arguments: { to: "codex-e2e", message: "one more thing" } });
+    await claude.callTool({ name: "send", arguments: { to: "codex-e2e", message: "one more thing", message_id: stopMailId } });
     await waitFor(async () => {
       const out = JSON.parse(textOf(await codex.callTool({ name: "hook_event", arguments: { event: "Stop", stop_hook_active: false } })));
       return out.decision === "block" && out.reason.includes("one more thing");

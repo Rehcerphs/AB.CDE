@@ -65,8 +65,8 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", part => { prompt += part; });
 process.stdin.on("end", async () => {
   const value = flag => { const i = process.argv.indexOf(flag); return i < 0 ? undefined : process.argv[i + 1]; };
-  const marker = /fixture_marker=(\S+)/.exec(prompt)?.[1];
-  const release = /fixture_release=(\S+)/.exec(prompt)?.[1];
+  const marker = JSON.parse(/fixture_marker=("(?:\\.|[^"\\])*")/.exec(prompt)?.[1] ?? "null");
+  const release = JSON.parse(/fixture_release=("(?:\\.|[^"\\])*")/.exec(prompt)?.[1] ?? "null");
   if (!marker || !release) throw new Error("Synthetic CLI requires contained marker/release paths");
   const sessionId = value("--resume") || "synthetic-native-" + process.pid;
   const contextSha256 = createHash("sha256").update(readFileSync(join(process.cwd(),"context.txt"))).digest("hex");
@@ -215,7 +215,7 @@ export async function startOldRunnerFixtures(options: NativeRunnerOptions): Prom
     git(["worktree","add","--quiet","-b",branch,workdir,base]);
     const worktree:Worktree={repoRoot:repository,path:workdir,cwd:workdir,branch,base,baseBranch};
     const cliMarker=join(lane,`runner-${index}.marker.json`), releasePath=join(controls,`runner-${index}.release`), specFile=join(home,"jobs",`${id}.spec.json`);
-    const prompt=`fixture_marker=${cliMarker} fixture_release=${releasePath} Hold this synthetic native turn with its retained context.`;
+    const prompt=`fixture_marker=${JSON.stringify(cliMarker)} fixture_release=${JSON.stringify(releasePath)} Hold this synthetic native turn with its retained context.`;
     const args:DelegateArgs={prompt,title:`Native release fixture${index}`,cwd:workdir,access:"read",worktree:false,_worktree:worktree,_job:name,timeout_sec:MAX_JOB_TIMEOUT_SEC};
     const job={id,name,agent:"claude",model:null,prompt,startedAt:Date.now(),args,sessionId:null,workdir,worktree,owner,supervisor,metadataVersion:2,rootSession,rootName:owner,allowedServers:[],status:"running",host:{pid:null,peer:name,startedAt:Date.now()}};
     const spec:RunnerSpec={home,target:"claude",args,base:args,job:job as unknown as RunnerSpec["job"],owner,byAgent:"codex",cwd:workdir,cfg};
@@ -286,7 +286,7 @@ export async function continueNativeRunnerFixture(options: NativeRunnerOptions &
     continuationStartedAt=Date.now();
     const controlFile=join(lane,"controls",`turn-${entry.index}-${randomUUID()}.json`);
     writeFileSync(controlFile,JSON.stringify({index:entry.index,releasePath}),{flag:"wx"});
-    const prompt=`fixture_marker=${entry.cliMarker} fixture_release=${releasePath} Continue this synthetic native turn in its exact retained session and worktree.`;
+    const prompt=`fixture_marker=${JSON.stringify(entry.cliMarker)} fixture_release=${JSON.stringify(releasePath)} Continue this synthetic native turn in its exact retained session and worktree.`;
     const continued=manager.followUp(entry.name,prompt);
     if(continued.outcome!=="started") throw new Error(`Current native continuation did not start:${continued.outcome}`);
     continuationLaunched=true;

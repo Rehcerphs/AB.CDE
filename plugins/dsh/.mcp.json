@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ab.cde": {
+      "command": "node",
+      "args": [
+        "server.mjs",
+        "--token-file",
+        "/absolute/path/to/isolated-bridge-home/token"
+      ],
+      "env": {}
+    }
+  }
+}

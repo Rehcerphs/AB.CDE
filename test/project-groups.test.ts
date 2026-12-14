@@ -17,6 +17,7 @@ import { DEFAULT_CONFIG, loadConfig } from "../src/core/config.js";
 import type { ServerContext } from "../src/mcp/server.js";
 import { withDirectoryAlias } from "./directory-alias-fixture.js";
 import { normalizeProject } from "../src/core/decisions.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 
 let env: TestEnv;
 const nodes: BridgeNode[] = [];
@@ -34,6 +35,11 @@ async function node(name: string, cwd: string, job?: { id: string; owner: string
     agent: job ? "other" : name.startsWith("codex") ? "codex" : name.startsWith("antigravity") ? "antigravity" : "claude", autoWake: true, log: nullLogger,
     ...(job ? { id: `job:${job.id}`, jobAgent: "codex" as const, jobOwner: job.owner, jobParent: job.parent, canHostBroker: false } : {}) });
   nodes.push(n); await n.start(); return n;
+}
+async function optInToHandoff(peer: BridgeNode, agent: "claude" | "codex") {
+  const nativeSessionId = randomUUID();
+  await peer.setSessionId(nativeSessionId);
+  saveSessionParticipation(env.home, { agent, nativeSessionId }, { acceptingJobs: true });
 }
 function registry(project: string) {
   const jobs = ["one", "two"].map((id, i) => ({ id, name: `codex-job-${id}`, agent: "codex", model: null, prompt: "task", startedAt: Date.now(), status: "running", sessionId: null, workdir: project, worktree: null,
@@ -55,9 +61,11 @@ describe("local project permission groups", () => {
     const path = repo(); registry(path);
     const source = await node("claude-master", path), secondary = await node("codex-master", path);
     await source.stop();
+    await optInToHandoff(secondary, "codex");
     await secondary.handoffSubagents({ to: secondary.name, jobs: ["codex-job-one"] });
     expect(await secondary.jobAuthority("codex-job-one")).toMatchObject({ owner: secondary.name, projectRoot: canonicalProjectRoot(path) });
     const outside = await node("claude-outside", env.home);
+    await optInToHandoff(outside, "claude");
     await expect(outside.handoffSubagents({ to: outside.name, jobs: ["codex-job-one"] })).rejects.toThrow("not controlled");
   });
   it("lets another master message, change and cancel an inline job whose primary is unavailable", async () => {
@@ -84,6 +92,8 @@ describe("local project permission groups", () => {
   it("switches the main with an all-jobs handoff and rejects a cross-group switch atomically", async () => {
     const path = repo(); registry(path);
     const source = await node("claude-master", path), target = await node("codex-master", path), outside = await node("claude-Development", env.home);
+    await optInToHandoff(target, "codex");
+    await optInToHandoff(outside, "claude");
     const registryPath = join(env.home, "jobs.json"), original = readFileSync(registryPath, "utf8");
     await expect(source.handoffSubagents({ to: outside.name, jobs: "all", switch_project_main: true })).rejects.toThrow("same project group");
     expect(readFileSync(registryPath, "utf8")).toBe(original);
@@ -94,6 +104,7 @@ describe("local project permission groups", () => {
   it("waits for a registry lease held briefly in the broker's own process instead of failing the handoff", async () => {
     const path = repo(); registry(path);
     const source = await node("claude-master", path), target = await node("codex-master", path);
+    await optInToHandoff(target, "codex");
     // The broker's history worker reconciles ask completions under this lease from the same PID (never stale).
     const release = metadataFileLease(join(env.home, "jobs.json.lock"));
     const released = new Promise<void>((resolve) => setTimeout(() => { release(); resolve(); }, 300));
@@ -107,6 +118,7 @@ describe("local project permission groups", () => {
     const path = repo(); const jobs = registry(path);
     const source = await node("claude-master", path), secondary = await node("codex-master", path);
     const parentFolder = await node("claude-Development", env.home), unrelated = await node("codex-Development", env.home);
+    await optInToHandoff(parentFolder, "claude");
     const runner = await node(jobs[0]!.name, path, { id: "one", owner: "first", parent: source.name });
     await source.handoffSubagents({ to: parentFolder.name, jobs: [runner.name] });
     expect(await source.jobAuthority(runner.name)).toBeTruthy();

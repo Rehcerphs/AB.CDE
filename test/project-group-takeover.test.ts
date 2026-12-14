@@ -21,6 +21,7 @@ import { unquarantined } from "../src/core/sqlite-maintenance.js";
 import { MessageStore } from "../src/core/store.js";
 import { nullLogger } from "../src/core/logger.js";
 import { ReadJournal } from "../src/core/read-journal.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 
 const SERVER = join(import.meta.dirname, "..", "plugins", "claude", "dist", "server.mjs");
 function linkReady(path: string): boolean {
@@ -449,7 +450,10 @@ it.each(["closed", "unavailable", "opencode"])("ten jobs survive a %s primary an
   const primaryAgent = mode === "opencode" ? "opencode" : "claude";
   const primaryName = `${primaryAgent}-master`;
   phase("sessions");
-  const source = await session(primaryName, primaryAgent), target = await session("codex-master", "codex");
+  const source = await session(primaryName, primaryAgent);
+  // This fixture asserts a native wake, which requires both settings on the exact successor chat.
+  saveSessionParticipation(env.home, { agent: "codex", nativeSessionId: "takeover-thread" }, { automaticHandling: true, inboxAlerts: true });
+  const target = await session("codex-master", "codex");
   phase("spawns");
   // One spawn request at a time. A spawn is synchronous work in the primary's server, so ten concurrent
   // requests queued behind each other and the last ones outlived the MCP client's 60 s request timeout on

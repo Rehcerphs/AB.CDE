@@ -22,8 +22,8 @@ beforeEach(() => {
   writeFileSync(join(source, "dist", "worker.mjs"), "export const version = 'new';\n");
   writeFileSync(join(source, "dist", "server.mjs"), "// agent-bridge fixture\n");
   writeFileSync(join(source, "dist", "agent-bridge.js"), "export const AgentBridgePlugin = () => 'new'; // agent-bridge\n");
-  mkdirSync(join(source, "skills", "agent-bridge"), { recursive: true });
-  writeFileSync(join(source, "skills", "agent-bridge", "SKILL.md"), "agent-bridge skill");
+  mkdirSync(join(source, "skills", "ab-cde-collaboration"), { recursive: true });
+  writeFileSync(join(source, "skills", "ab-cde-collaboration", "SKILL.md"), "agent-bridge skill");
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
 

@@ -7,7 +7,7 @@ import { nullLogger } from "../src/core/logger.js";
 import { type CodingAgent } from "../src/core/protocol.js";
 import { delegationTargets, registerTools, type ServerContext } from "../src/mcp/server.js";
 
-const kinds: CodingAgent[] = ["claude", "codex", "opencode", "antigravity", "muse"];
+const kinds: CodingAgent[] = ["claude", "codex", "opencode", "antigravity", "muse", "dsh"];
 const inventory = ["spawn"];
 afterEach(() => vi.unstubAllEnvs());
 

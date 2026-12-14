@@ -111,23 +111,35 @@ export interface RunFeedOptions {
   heartbeatMs?: number;
   /** A delegated turn must retain its initial context before launching its CLI. */
   requireMetadata?: boolean;
+  admissionTimeoutMs?: number;
 }
 
 /** Per-turn admission: a supervisor reload can publish a new reader after the
  * runner's startup scan. A raced deferred write is retried before any log/CLI. */
 export async function startRunFeedReady(opts: RunFeedOptions, signal: AbortSignal): Promise<RunFeed> {
+  const timeout = opts.admissionTimeoutMs === undefined ? undefined : AbortSignal.timeout(opts.admissionTimeoutMs);
+  const admission = timeout ? AbortSignal.any([signal, timeout]) : signal;
+  let blockedBy: unknown;
   let queued = false;
-  for (;;) {
-    signal.throwIfAborted();
-    await refreshStorePeerIdentities(opts.home, signal);
-    signal.throwIfAborted();
-    try { return startRunFeed({ ...opts, requireMetadata: true }); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "STORE_UPGRADE_DEFERRED") throw error;
-      if (!queued) { opts.forward?.("queued: waiting for compatible storage readers to retain run context"); queued = true; }
-      try { await delay(250, undefined, { signal }); }
-      catch (error) { signal.throwIfAborted(); throw error; }
+  try {
+    for (;;) {
+      admission.throwIfAborted();
+      await refreshStorePeerIdentities(opts.home, admission);
+      admission.throwIfAborted();
+      try { return startRunFeed({ ...opts, requireMetadata: true }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "STORE_UPGRADE_DEFERRED") throw error;
+        blockedBy = error;
+        if (!queued) { opts.forward?.("queued: waiting for compatible storage readers to retain run context"); queued = true; }
+        await delay(250, undefined, { signal: admission });
+      }
     }
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!timeout?.aborted) throw error;
+    const detail = blockedBy instanceof Error ? `: ${blockedBy.message}` : "";
+    throw Object.assign(new Error(`Timed out waiting to retain run metadata${detail}`, { cause: blockedBy ?? error }),
+      { code: "RUN_METADATA_TIMEOUT" });
   }
 }
 

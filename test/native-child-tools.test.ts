@@ -148,6 +148,7 @@ it("all parent controls and unsupported child transports refuse authenticated ch
     ask_owner: { title: "Question", context: "test", topic: "test", options: [{ id: "a", label: "A", consequence: "test", recommended: true }, { id: "b", label: "B", consequence: "test", recommended: false }], blocking: true, blocks: "test", meanwhile: "test" },
     withdraw_owner_question: { id: "11111111-1111-4111-8111-111111111111", status: "cancelled", reason: "test" },
     project_main: { to: "target" }, coordinator_availability: { unavailable: true },
+    session_participation: { action: "options", options: { acceptingJobs: true } },
     native_child_grant: { agent_id: agentId, send_to: ["target"] },
     max_subagents: { count: 2 }, auto_wake: { enabled: true },
     set_job_outcome: { job: "job", state: "discarded" }, handoff_subagents: { to: "target" },

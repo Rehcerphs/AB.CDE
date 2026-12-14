@@ -18,7 +18,7 @@ beforeEach(() => {
   put(join(source, ".claude-plugin", "plugin.json"), { name: "agent-bridge", version: APP_VERSION });
   put(join(source, ".codex-plugin", "plugin.json"), { name: "agent-bridge", version: APP_VERSION });
   put(join(source, "package.json"), { version: APP_VERSION, type: "module" }); put(join(source, "plugin.json"), { name: "agent-bridge" });
-  put(join(source, "skills", "agent-bridge", "SKILL.md"), "agent-bridge");
+  put(join(source, "skills", "ab-cde-collaboration", "SKILL.md"), "agent-bridge");
   for (const name of ["server.mjs", "worker.mjs", "cli.mjs", "history-worker.mjs", "agent-bridge.js"]) put(join(source, "dist", name), "// agent-bridge fixture\n");
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));

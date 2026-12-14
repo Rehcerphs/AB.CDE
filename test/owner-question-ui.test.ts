@@ -1,8 +1,9 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { describe, expect, it, vi } from "vitest";
 import { UI_PAGE } from "../src/cli/ui-page.js";
 import { questionNotificationCommands } from "../src/core/notifications.js";
 
-const script=UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+const script=dashboardScript;
 const q={id:"12345678-1234-4123-a123-123456789012",kind:"question",status:"open",project:"/project",title:"<Choose scope>",context:"Two approaches",topic:"scope",blocking:true,blocks:"Publish",meanwhile:"Run tests",options:[{id:"small",label:"Small",consequence:"Ships early",recommended:true},{id:"large",label:"Large",consequence:"Ships later",recommended:false}],links:[],askers:[{session:"asker"}],affectedProjects:["/project"],deliveries:[]};
 function page() {
   const elements=new Map<string,any>();

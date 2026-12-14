@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG, loadConfig, type BridgeConfig } from "../src/core/config.js";
+import * as dsh from "../src/core/dsh.js";
 import { nullLogger, type Logger } from "../src/core/logger.js";
 import { closeMetadataDb } from "../src/core/metadata-db.js";
 import { RELAY_URL_ENV, type PermissionRequest } from "../src/core/relay.js";
@@ -42,6 +43,8 @@ type RunOptions = { allow_tools?: string[]; access?: "read" | "ask" | "edit"; se
 
 /** Runs one job of `target` and returns, per tool, whether the bridge allowed it without asking the parent. */
 async function decisions(rc: RunContext, target: keyof typeof DELEGATION_TARGETS, tools: string[], options: RunOptions = {}) {
+  // Exercise permission decisions after the independently tested DSH consent gate.
+  const consent = target === "dsh" ? vi.spyOn(dsh, "assertDshEnabled").mockResolvedValue(undefined) : undefined;
   const out: Record<string, boolean> = {};
   let claudeAllowTools: readonly string[] | undefined;
   let claudeRequiredAllowTools: readonly string[] | undefined;
@@ -57,8 +60,13 @@ async function decisions(rc: RunContext, target: keyof typeof DELEGATION_TARGETS
     return { sessionId: "saved", text: "done", isError: false, details: {} };
   });
   const args = options.args ?? { title: "ab403", prompt: "task", access: options.access ?? "edit", ...(options.allow_tools ? { allow_tools: options.allow_tools } : {}) };
-  await runDelegate(rc, target, args as DelegateArgs, j.controller.signal, undefined, true, j);
-  vi.mocked(DELEGATION_TARGETS[target].run).mockRestore();
+  try {
+    const result = await runDelegate(rc, target, args as DelegateArgs, j.controller.signal, undefined, true, j);
+    expect(result.isError, result.text).toBe(false);
+  } finally {
+    vi.mocked(DELEGATION_TARGETS[target].run).mockRestore();
+    consent?.mockRestore();
+  }
   return { out, claudeAllowTools, claudeRequiredAllowTools };
 }
 

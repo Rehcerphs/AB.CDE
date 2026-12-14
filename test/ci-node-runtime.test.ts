@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 const repository = resolve(import.meta.dirname, "..");
 const selector = join(repository, "scripts/select-shard-inventory.mjs");
+const vitestVersion = JSON.parse(readFileSync(join(repository, "package.json"), "utf8")).devDependencies.vitest;
 const pids: number[] = [];
 let revision: string;
 let fixtures: string;
@@ -27,7 +28,7 @@ function inventory(attempt: number, metadata: Record<string, unknown> = {}) {
     complete: true,
     metadata: {
       revision, sourceHead: "a".repeat(40), node: "v24.21.0", platform: "win32",
-      vitest: "5.0.2", runId: "39448924404", attempt: String(attempt), event: "pull_request",
+      vitest: vitestVersion, runId: "39448924404", attempt: String(attempt), event: "pull_request",
       ...metadata,
     },
   };

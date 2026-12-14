@@ -1,3 +1,4 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -12,7 +13,6 @@ import { makeEnv } from "./helpers.js";
 import { readDashboard } from "../src/core/dashboard-read.js";
 import { startRunFeed } from "../src/core/runfeed.js";
 import { nullLogger } from "../src/core/logger.js";
-import { UI_PAGE } from "../src/cli/ui-page.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -301,7 +301,7 @@ describe("job status and the peers listing", () => {
 });
 
 describe("dashboard", () => {
-  const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+  const script = dashboardScript;
   const element = () => ({ value: "", innerHTML: "", textContent: "", dataset: {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null, parentElement: { addEventListener() {} } });
   const api = new Function("document", "window", "location", "localStorage", "setInterval", "fetch",
     `${script}\nreturn { buildModel, groupRow };`)(

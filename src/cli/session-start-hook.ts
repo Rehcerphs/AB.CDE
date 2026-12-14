@@ -1,4 +1,5 @@
 import { readBodyText } from "../core/http-body.js";
+import { sessionParticipationAllows } from "../core/session-participation.js";
 import { BridgeClient } from "../core/client.js";
 import { isPluginCacheCwd } from "../core/session-visibility.js";
 import { defaultPeerName, loadConfig } from "../core/config.js";
@@ -78,6 +79,8 @@ export async function runSessionStartHook(log: Logger, out: (text: string) => vo
     // No hook input: the process folder is the session's.
   }
   const home = resolveHome();
+  // Do not probe a broker, load/create credentials or inject context for a disconnected native session.
+  if (sessionId && !sessionParticipationAllows(home, { agent: "claude", nativeSessionId: sessionId })) return 0;
   const name = loadConfig(home, "claude", log).name ?? defaultPeerName("claude", cwd);
   const state = await startupState(home, cwd, name, log).catch((err) => {
     log.debug("session start: broker not reachable", { err: (err as Error).message });

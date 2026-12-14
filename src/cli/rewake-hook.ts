@@ -2,6 +2,7 @@ import { readBodyText } from "../core/http-body.js";
 import { readFileSync } from "node:fs";
 import { resolveHome } from "../core/paths.js";
 import { sessionFile, type RewakeRegistration } from "../mcp/rewake.js";
+import { sessionParticipationAllows } from "../core/session-participation.js";
 
 /**
  * Claude Code `Stop` hook with `async` + `asyncRewake`: runs in the background after a turn ends and waits
@@ -25,6 +26,8 @@ export async function runRewakeHook(standby = false): Promise<number> {
     return 0;
   }
   if (!sessionId) return 0;
+  const home = resolveHome(), identity = { agent: "claude" as const, nativeSessionId: sessionId };
+  if (!sessionParticipationAllows(home, identity)) return 0;
   let reg: RewakeRegistration;
   try {
     reg = JSON.parse(readFileSync(sessionFile(resolveHome(), sessionId), "utf8"));
@@ -33,6 +36,7 @@ export async function runRewakeHook(standby = false): Promise<number> {
   }
   const deadline = Date.now() + MAX_WAIT_MS;
   while (Date.now() < deadline) {
+    if (!sessionParticipationAllows(home, identity)) return 0;
     let res: Response;
     try {
       res = await fetch(`http://127.0.0.1:${reg.port}/wait${standby ? "?role=standby" : ""}`, { headers: { authorization: `Bearer ${reg.secret}` } });
@@ -41,6 +45,7 @@ export async function runRewakeHook(standby = false): Promise<number> {
     }
     if (!res.ok) return 0;
     const { text, superseded } = (await res.json()) as { text?: string; superseded?: boolean };
+    if (!sessionParticipationAllows(home, identity)) return 0;
     if (text) {
       process.stderr.write(text);
       return EXIT_WAKE;

@@ -100,8 +100,15 @@ export interface BridgeConfig {
   opencodeBin: string;
   /** Google's Antigravity CLI is named agy. */
   antigravityBin: string;
+  /** Explicit App-supplied agentapi executable, never the agy resume command. */
+  antigravityWakeBin: string | null;
+  /** Legacy single-chat selection remains valid alongside the host-only list. */
+  antigravityUserWakeSession: string | null;
+  antigravityUserWakeSessions: string[];
   antigravityModel: string | null;
   museBin: string;
+  dshBin: string;
+  dshModel: string | null;
   museModel: string | null;
   /** opencode model as provider/model, e.g. "anthropic/claude-sonnet-5". */
   opencodeModel: string | null;
@@ -151,8 +158,13 @@ export const DEFAULT_CONFIG: BridgeConfig = {
   claudeModel: null,
   opencodeBin: DEFAULT_OPENCODE_BIN,
   antigravityBin: "agy",
+  antigravityWakeBin: null,
+  antigravityUserWakeSession: null,
+  antigravityUserWakeSessions: [],
   antigravityModel: null,
   museBin: DEFAULT_MUSE_BIN,
+  dshBin: "dsh",
+  dshModel: null,
   museModel: null,
   opencodeModel: null,
   effort: {},
@@ -422,8 +434,14 @@ export function loadConfig(home: string, agent: AgentKind, log: Logger, env: Nod
     claudeModel: pick("claudeModel", null, modelName) ?? d.claudeModel,
     opencodeBin: pick("opencodeBin", ENV.opencodeBin, str) ?? d.opencodeBin,
     antigravityBin: pick("antigravityBin", "AGENT_BRIDGE_ANTIGRAVITY_BIN", str) ?? d.antigravityBin,
+    antigravityUserWakeSessions: Array.isArray(file.antigravityUserWakeSessions)
+      ? file.antigravityUserWakeSessions.filter((id): id is string => typeof id === "string") : [],
+    antigravityUserWakeSession: str(file.antigravityUserWakeSession) ?? null,
+    antigravityWakeBin: pick("antigravityWakeBin", null, str) ?? d.antigravityWakeBin,
     antigravityModel: pick("antigravityModel", null, modelName) ?? d.antigravityModel,
     museBin: pick("museBin", ENV.museBin, str) ?? d.museBin,
+    dshBin: pick("dshBin", "AGENT_BRIDGE_DSH_BIN", str) ?? d.dshBin,
+    dshModel: null,
     museModel: pick("museModel", null, modelName) ?? d.museModel,
     opencodeModel: pick("opencodeModel", null, modelName) ?? d.opencodeModel,
     effort: Object.assign({}, d.effort, ...[file, section, project, localSection].map((values) => effortLevels(values.effort) ?? {})),
@@ -456,3 +474,7 @@ export function defaultPeerName(agent: AgentKind, cwd: string): string {
 }
 
 export { CODEX_SANDBOXES, CLAUDE_PERMISSION_MODES };
+
+export function usesAntigravitySidecar(cfg: BridgeConfig, id: string | null): boolean {
+  return !!id && (cfg.antigravityUserWakeSession === id || cfg.antigravityUserWakeSessions.includes(id));
+}

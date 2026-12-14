@@ -48,7 +48,7 @@ function keys(run: RunLogRecord): string[] {
   // A filename is evidence only for a log without metadata.
   if (run.metadataFile || Object.keys(run.meta).length) return [];
   const out: string[] = [];
-  const match = /-(claude|codex|opencode|antigravity|muse)-([\w-]+)$/.exec(run.name);
+  const match = /-(claude|codex|opencode|antigravity|muse|dsh)-([\w-]+)$/.exec(run.name);
   if (match) out.push(`${match[1]}-job-${match[2]}`, `${match[1]}-ask-${match[2]}`);
   return [...new Set(out)];
 }
@@ -359,7 +359,7 @@ function startReobservation(home: string, root: string, request: { ref: string; 
     if (!complete || !current) return;
     const from = Math.max(watermarks.get(root) ?? -Infinity, (complete.observedFrom ?? 0) - MTIME_SLACK_MS), began = Date.now();
     const suffixes = [...pass.keys.values()].flatMap(({ ref: key }) => {
-      const legacy = /^(claude|codex|opencode|antigravity|muse)-(?:job|ask)-([\w-]+)$/.exec(key);
+      const legacy = /^(claude|codex|opencode|antigravity|muse|dsh)-(?:job|ask)-([\w-]+)$/.exec(key);
       return legacy ? [`-${legacy[1]}-${legacy[2]}`] : [];
     });
     let observed = false;
@@ -458,7 +458,7 @@ export function indexedJobRun(home: string, ref: string, startedAt?: number): Ru
     if (error instanceof BridgeError) throw error;
     throw preparing("indexed files changing");
   }
-  const expected = /^(claude|codex|opencode|antigravity|muse)-(?:job|ask)-([\w-]+)$/.exec(ref);
+  const expected = /^(claude|codex|opencode|antigravity|muse|dsh)-(?:job|ask)-([\w-]+)$/.exec(ref);
   if (metadata ? meta.job !== ref : Object.keys(meta).length ? meta.job !== ref :
       !expected || !stored.name.endsWith(`-${expected[1]}-${expected[2]}`)) return [];
   if (meta.jobStartedAt === undefined && (stored.legacyCandidates?.filter(candidate => existsSync(candidate.file)).length ?? 0) > 1) return [];

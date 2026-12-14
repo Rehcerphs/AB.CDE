@@ -1,12 +1,12 @@
 {
   "base": "8deb0286773a6b61243caaae237e16227dc2f591",
   "methods": {
-    "src/core/broker.ts:constructor": "0d4d186700380c792a3bc130bd2739b6a94d4f3663b64dd834e36d05575f65f7",
+    "src/core/broker.ts:constructor": "3377cb9ab88c7ab69eb6ffbc8d4121b1218d0b3f4b95e47da83b71f2969dcf0e",
     "src/core/broker.ts:listen": "bd39e0afecb5a74d76161f26d5923f2c1e41da8cc490ed1448a9260b850ce4b0",
     "src/core/broker.ts:startServices": "a494d2cfac0d0fa9710ac60d5cf0e029e12f40fa17194c79021225f06a539a24",
     "src/core/broker.ts:abortStartup": "6132967fa78fd39cff064a581f4f49bb9c1c75b644fba78b291708c58733118c",
     "src/core/broker.ts:close": "fb5a92326cac082ae181f38208c0af708a2b342297038d021f67a13bcd8b9b27",
-    "src/core/node.ts:constructor": "0094b2611e538459faa5577274f1a9b2437e7a3c1f6e9361cbe2c02428f0dd07",
+    "src/core/node.ts:constructor": "97f52eae6e2121254b81de5aa9031742ccf7e6f27f5c2765fd6d67b61c752643",
     "src/core/node.ts:start": "c2444cc1c41903a2489d3142952a79d2d562b37cea8bf617ae4db5a2b2e10299",
     "src/core/node.ts:stop": "b98b5631cf7643be62bce61fac172fc79c0da09db2c7720abf14502736b57359",
     "src/core/node.ts:tryBecomeBroker": "54662336fe5017d38e0ea9cfd79638255e9f2860c3a7aa0cda2a8c5408dfb5a3",
@@ -15,8 +15,27 @@
     "src/cli/dashboard.ts:ensure": "d19ca8a9485ccc07d588997e3497bc11545e730a264e9a6f59bf1ceb0dfcda49",
     "src/cli/dashboard.ts:close": "534d315c24ff13f59aa4082abf2fb66906e6bee9b979a6348979cbaef89ec7b4"
   },
-  "uiSha256": "608d58f79b18c25cbd643d84db2101840455c32fda9679b283e6e16f6713029b",
+  "uiSha256": "0602290078b3a109801b2cf26ff87f0fc4bf7bd8dc27161b575ed7376d79ed9a",
   "updates": {
+    "ab-cde-participation-and-dashboard": {
+      "base": "ae4e2e0c",
+      "sourceCommit": "d413f08a",
+      "changes": [
+        {
+          "method": "src/core/broker.ts:constructor",
+          "previous": "0d4d186700380c792a3bc130bd2739b6a94d4f3663b64dd834e36d05575f65f7",
+          "current": "3377cb9ab88c7ab69eb6ffbc8d4121b1218d0b3f4b95e47da83b71f2969dcf0e"
+        },
+        {
+          "method": "src/core/node.ts:constructor",
+          "previous": "0094b2611e538459faa5577274f1a9b2437e7a3c1f6e9361cbe2c02428f0dd07",
+          "current": "97f52eae6e2121254b81de5aa9031742ccf7e6f27f5c2765fd6d67b61c752643"
+        }
+      ],
+      "previousUiSha256": "608d58f79b18c25cbd643d84db2101840455c32fda9679b283e6e16f6713029b",
+      "uiSha256": "0602290078b3a109801b2cf26ff87f0fc4bf7bd8dc27161b575ed7376d79ed9a",
+      "reason": "AB.CDE adds authenticated session participation and job acceptance to the broker, checks native session participation at node startup, and serves authenticated settings and Expo dashboard routes. Exact source pins cover this fork and the unprepared-host runtime checks remain in place."
+    },
     "AB-491-project-main-error": {
       "base": "8825d877",
       "changes": [{ "method": "src/core/broker.ts:constructor", "previous": "e8f3265ae9cad0a891a45f0b190dd43be28914b082d698e2763adf598a24b5a1", "current": "0d4d186700380c792a3bc130bd2739b6a94d4f3663b64dd834e36d05575f65f7" }],

@@ -1,6 +1,6 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UI_PAGE } from "../src/cli/ui-page.js";
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -22,7 +22,7 @@ function browser(visibilityState = "visible", random = 0.5) {
     fail(readyState = 2) { this.readyState = readyState; this.onerror?.(); }
     open() { this.readyState = 1; this.onopen?.(); }
   }
-  const script = UI_PAGE.slice(UI_PAGE.indexOf("function pushed(changes)"), UI_PAGE.lastIndexOf("</script>"));
+  const script = dashboardScript.slice(dashboardScript.indexOf("function pushed(changes)"));
   runInNewContext(script, {
     document, EventSource: FakeEventSource, render, pushPending: false,
     shownRuns: new Set(), shownChat: { session: "shown-session" },

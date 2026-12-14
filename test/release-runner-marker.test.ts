@@ -33,7 +33,7 @@ it("publishes the actual synthetic CLI marker atomically while public readers ob
   const address=server.address(); if(!address||typeof address==="string") throw new Error("fixture server address unavailable");
   const child=spawn(process.execPath,[f.script,"--resume",f.entry.sessionId],{cwd:f.cwd,env:{...process.env,AGENT_BRIDGE_PARENT_URL:`http://127.0.0.1:${address.port}`,AGENT_BRIDGE_PARENT_TOKEN:"synthetic-only"},windowsHide:true,stdio:["pipe","pipe","pipe"]});
   child.stdout!.resume(); child.stderr!.resume(); const exited=waitExit(child);
-  child.stdin!.end(`fixture_marker=${f.entry.cliMarker} fixture_release=${f.entry.releasePath}`);
+  child.stdin!.end(`fixture_marker=${JSON.stringify(f.entry.cliMarker)} fixture_release=${JSON.stringify(f.entry.releasePath)}`);
   let snapshots=0;
   const observedCounts=new Set<number>(), failures:string[]=[];
   const reader=setInterval(()=>{
@@ -70,7 +70,7 @@ it("retains staging and previous marker on actual CLI rename failure, with origi
   writeFileSync(seam,'import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module"; fs.renameSync=()=>{throw new Error("synthetic rename denied")}; syncBuiltinESMExports();');
   const child=spawn(process.execPath,["--import",pathToFileURL(seam).href,f.script,"--resume",f.entry.sessionId],{cwd:f.cwd,env:{...process.env},windowsHide:true,stdio:["pipe","pipe","pipe"]});
   child.stdout!.resume(); child.stderr!.resume(); const exited=waitExit(child);
-  child.stdin!.end(`fixture_marker=${f.entry.cliMarker} fixture_release=${f.entry.releasePath}`);
+  child.stdin!.end(`fixture_marker=${JSON.stringify(f.entry.cliMarker)} fixture_release=${JSON.stringify(f.entry.releasePath)}`);
   expect(await exited).toEqual({code:1,signal:null});
   expect(readFileSync(f.entry.cliMarker,"utf8")).toBe(previous);
   const staging=readdirSync(f.lane).filter(file=>file.includes(".stage-")); expect(staging).toHaveLength(1);

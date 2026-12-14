@@ -71,6 +71,7 @@ export function hostFor(target: CodingAgent): CodingAgent {
 
 /** The bundled MCP server of a plugin (plugins/<host>/dist/server.mjs), next to the CLI or in a checkout. */
 export function serverBundle(host: CodingAgent, fromFile?: string): string | null {
+  if (host === "dsh") return null; // No DSH plugin bundle or live hook transport.
   const dir = pluginSourceDir(host, SERVER_BUNDLE, fromFile);
   return dir ? join(dir, SERVER_BUNDLE) : null;
 }

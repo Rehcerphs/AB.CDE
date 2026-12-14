@@ -12,6 +12,7 @@ import { nullLogger } from "../src/core/logger.js";
 import { CODING_AGENTS } from "../src/core/protocol.js";
 import { closeMetadataDbs } from "../src/core/metadata-db.js";
 import * as delegate from "../src/core/delegate.js";
+import * as dsh from "../src/core/dsh.js";
 import * as startup from "../src/core/startup-admission.js";
 import * as worktree from "../src/core/worktree.js";
 import * as delegation from "../src/mcp/delegate-run.js";
@@ -185,11 +186,14 @@ function handlers() {
   return { jobs, call: (tool: string, args: any = {}) => callbacks.get(tool)!({ title: "Fixture", prompt: "task", ...args }, { signal: new AbortController().signal, sendNotification: async () => {} }) };
 }
 it.each(CODING_AGENTS)("%s ask/spawn block before tracking/start; low warns once without changing the model", async agent => {
+  // This case exercises quota admission after the separately tested DSH consent gate.
+  if (agent === "dsh") vi.spyOn(dsh, "assertDshEnabled").mockResolvedValue(undefined);
   const read = vi.spyOn(usage, "checkUsagePreflight").mockResolvedValue(block);
   const run = vi.spyOn(delegation, "runDelegate").mockResolvedValue(answer);
   const h = handlers();
   expect((await h.call("spawn", { wait: true, agent })).isError).toBe(true);
   expect((await h.call("spawn", { agent })).isError).toBe(true);
+  expect(read).toHaveBeenCalledTimes(2);
   expect(h.jobs.track).not.toHaveBeenCalled(); expect(h.jobs.start).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled();
   read.mockResolvedValue(warn);
   const ask = await h.call("spawn", { wait: true, agent, model: "selected-model" });
@@ -292,13 +296,27 @@ it("restores ACKed hosted steering by control ID, preserving identical bodies on
   expect(await legacy.close()).toEqual(["legacy body"]);
 });
 
+// No broker exists in these fixtures. Supply both parts of the final-report delivery contract.
+function mockRunnerDelivery() {
+  vi.spyOn(BridgeNode.prototype, "sendState").mockImplementation(async id => ({
+    id, state: "not_stored" as const, checkedAt: Date.now(), message: null, receipts: [],
+  }));
+  vi.spyOn(BridgeNode.prototype, "send").mockImplementation(async args => ({
+    deliveredTo: ["owner"], queuedFor: [], messages: [{
+      id: "fixture-final", from: { id: "runner", name: "fixture-runner", agent: "codex" as const },
+      to: args.to, recipient: "owner", conversationId: args.conversationId ?? "fixture",
+      replyTo: args.replyTo ?? null, hop: 0, body: args.body, createdAt: Date.now(), readAt: null,
+    }],
+  }));
+}
+
 it("retains a runner's submitted continuation through late refusal and an explicitly refused retry", async () => {
   let runnerNode!: BridgeNode;
   vi.spyOn(BridgeNode.prototype, "start").mockImplementation(async function (this: BridgeNode) { runnerNode = this; });
   vi.spyOn(BridgeNode.prototype, "stop").mockResolvedValue();
   vi.spyOn(BridgeNode.prototype, "updateJob").mockResolvedValue();
   vi.spyOn(BridgeNode.prototype, "markRead").mockImplementation(() => {});
-  vi.spyOn(BridgeNode.prototype, "send").mockResolvedValue({ deliveredTo: ["owner"], queuedFor: [] } as any);
+  mockRunnerDelivery();
   vi.spyOn(startup, "acquireStartup").mockResolvedValue(() => {});
   vi.spyOn(worktree, "gitDirsOutside").mockResolvedValue([]);
   const check = vi.spyOn(usage, "checkUsagePreflight").mockResolvedValue(block);
@@ -435,7 +453,7 @@ it("retains an internal batch when preparation throws before any admission or us
   vi.spyOn(BridgeNode.prototype, "stop").mockResolvedValue();
   vi.spyOn(BridgeNode.prototype, "updateJob").mockResolvedValue();
   vi.spyOn(BridgeNode.prototype, "markRead").mockImplementation(() => {});
-  vi.spyOn(BridgeNode.prototype, "send").mockResolvedValue({ deliveredTo: ["owner"], queuedFor: [] } as any);
+  mockRunnerDelivery();
   const check = vi.spyOn(usage, "checkUsagePreflight");
   const native = vi.spyOn(DELEGATION_TARGETS.codex, "run");
   let state: RunnerState = { pid: process.pid, peer: "fixture-runner", updatedAt: Date.now(), status: "running" };

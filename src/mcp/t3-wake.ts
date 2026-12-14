@@ -4,6 +4,7 @@ import type { BridgeNode } from "../core/node.js";
 import { T3HostError, type T3Host } from "../core/t3-host.js";
 import { T3WakeJournal, T3WakeJournalError, type T3WakeOutcome } from "../core/t3-wake-journal.js";
 import { shouldWakeClaudeMessage } from "./rewake.js";
+import type { SessionInboxAlerts } from "../core/inbox-alert-policy.js";
 
 /** Pointer-only delivery: only a later authenticated inbox read can consume Bridge mail. */
 export class T3Waker {
@@ -18,7 +19,8 @@ export class T3Waker {
     this.timer.unref();
   };
   constructor(private readonly host: T3Host, private readonly node: BridgeNode,
-    private readonly cfg: BridgeConfig, private readonly log: Logger, private readonly debounceMs = 1500, home?: string) {
+    private readonly cfg: BridgeConfig, private readonly log: Logger, private readonly debounceMs = 1500, home?: string,
+    private readonly alerts?: SessionInboxAlerts) {
     // No default storage fallback: a missing explicit session home must never dispatch without a journal.
     if (home) this.journal = new T3WakeJournal(home, host.binding);
     node.on("message", this.schedule);
@@ -33,6 +35,12 @@ export class T3Waker {
     try {
       if (!this.journal) throw new T3WakeJournalError("unavailable");
       const pending = this.node.unread().filter(m => shouldWakeClaudeMessage(this.node, this.cfg, m)).map(m => m.id);
+      if (this.alerts) {
+        const messages = this.node.unread().filter(m => pending.includes(m.id));
+        const decision = this.alerts.policy.reserve(this.alerts.sessionId(), messages, this.alerts.settings());
+        if (!decision.allowed) return;
+        pending.splice(0, pending.length, ...decision.messageIds);
+      }
       const operation = this.journal.admit(pending);
       if (!operation) return;
       admitted = true;

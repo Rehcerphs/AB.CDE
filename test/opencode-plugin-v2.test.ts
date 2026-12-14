@@ -1,12 +1,15 @@
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import plugin, { AgentBridgePlugin } from "../src/opencode/plugin.js";
 import { BridgeNode } from "../src/core/node.js";
 import { resolveDbPath, resolvePipePath } from "../src/core/paths.js";
 import { loadOrCreateToken } from "../src/core/token.js";
+import { INBOX_ALERT_INTERVAL_MS, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 import { nullLogger } from "../src/core/logger.js";
 
 describe("V2 plugin domains with the real Bridge transport", () => {
@@ -35,6 +38,7 @@ describe("V2 plugin domains with the real Bridge transport", () => {
     vi.stubEnv("AGENT_BRIDGE_NAME", "opencode-v2-test");
     vi.stubEnv("AGENT_BRIDGE_LINGER_SEC", "1");
     writeFileSync(join(home, "config.json"), "{}");
+    saveSessionParticipation(home, { agent: "opencode", nativeSessionId: "ses_main" }, { automaticHandling: true, inboxAlerts: true });
     const original = Client.prototype.callTool;
     spy = vi.spyOn(Client.prototype, "callTool").mockImplementation(async function (this: Client, req: any, ...args: any[]) {
       if (req.name === "hook_event" && req.arguments?.event === "PostToolUse") await new Promise(resolve => setTimeout(resolve, 1_100));
@@ -98,6 +102,14 @@ describe("V2 plugin domains with the real Bridge transport", () => {
     await callbacks.get("prompt")!(child); await callbacks.get("context")!(child);
     expect(child.system).toEqual([]);
     expect(prompted).toHaveLength(0);
+    // Move the previous alert outside the cooldown without waiting five minutes.
+    const ledger = new DatabaseSync(join(home, "inbox-alerts.sqlite"));
+    try {
+      ledger.prepare("UPDATE sessions SET last_attempt = ? WHERE session = ?")
+        .run(Date.now() - INBOX_ALERT_INTERVAL_MS, inboxAlertSessionKey("opencode", "ses_main"));
+    } finally {
+      ledger.close();
+    }
     event("session.execution.succeeded", { sessionID: "ses_main" });
     await expect.poll(() => stops).toBe(1);
     await peer.send({ to: "opencode-v2-test", body: "V2 idle mail" });

@@ -3,6 +3,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { buildSync } from "esbuild";
 import { pathToFileURL } from "node:url";
 import { EventEmitter } from "node:events";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,6 +14,8 @@ import { museHookFile, readMusePrivateJson, registerMuseContext, writeMusePrivat
 import { MuseHooks } from "../src/mcp/muse-hooks.js";
 import { ParentLink } from "../src/core/parent-link.js";
 import { nullLogger } from "../src/core/logger.js";
+import { InboxAlertPolicy, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 import type { ServerContext } from "../src/mcp/server.js";
 import { makeEnv } from "./helpers.js";
 
@@ -104,18 +107,26 @@ async function native() {
 
 describe("Muse native bootstrap and hook delivery", () => {
   it("binds native injected session identity and delivers root mail before and after tools", async () => {
-    const { observer, hook, client } = await native();
+    const { env, observer, hook, client } = await native();
     expect((await observer.peers()).find(peer => peer.name === "muse-owner")).toMatchObject({ agent: "muse", sessionId: "native-root" });
-    for (const event of ["UserPromptSubmit", "PreLLMCall", "PostToolUse"]) {
-      await observer.send({ to: "muse-owner", body: `mail for ${event}` });
+    saveSessionParticipation(env.home, { agent: "muse", nativeSessionId: "native-root" }, { automaticHandling: true, inboxAlerts: true });
+    // Exercise each hook's one-shot delivery from a single reserved batch,
+    // without bypassing the production cooldown for multiple new alerts.
+    const reserved = Array.from({ length: 5 }, () => ({ id: randomUUID(), conversationId: "fixture-hook-mail" }));
+    expect(new InboxAlertPolicy(env.home).reserve(inboxAlertSessionKey("muse", "native-root"), reserved, { enabled: true }).allowed).toBe(true);
+    const send = (index: number, body: string) => observer.send({
+      to: "muse-owner", body, messageId: reserved[index]!.id, conversationId: reserved[index]!.conversationId,
+    });
+    for (const [index, event] of ["UserPromptSubmit", "PreLLMCall", "PostToolUse"].entries()) {
+      await send(index, `mail for ${event}`);
       expect(JSON.stringify(await hook(event))).toContain(`mail for ${event}`);
     }
     // PreToolUse only gates: the next PreLLMCall delivers the mail, so it is never handed out twice per step.
-    await observer.send({ to: "muse-owner", body: "mail waits for the model call" });
+    await send(3, "mail waits for the model call");
     expect(JSON.stringify(await hook("PreToolUse", undefined, { tool_name: "shell" }))).not.toContain("mail waits for the model call");
     expect(JSON.stringify(await hook("PreLLMCall"))).toContain("mail waits for the model call");
     await client.callTool({ name: "send", arguments: { to: "observer", message: "open conversation" } });
-    await observer.send({ to: "muse-owner", body: "mail at Stop" });
+    await send(4, "mail at Stop");
     expect(await hook("Stop")).toMatchObject({ decision: "block", reason: expect.stringContaining("mail at Stop") });
   });
   it("prevents native child hooks and spoofed session input from consuming root mail or activity", async () => {

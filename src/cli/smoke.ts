@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DEFAULT_CLAUDE_BIN, DEFAULT_CODEX_BIN, DEFAULT_MUSE_BIN, DEFAULT_OPENCODE_BIN } from "../core/constants.js";
 import { delegateToClaude, delegateToCodex, delegateToOpencode, resolveBinary, runProcess, type DelegateResult } from "../core/delegate.js";
 import { runMuse } from "../core/muse.js";
+import { delegateToDsh } from "../core/dsh.js";
 import { t } from "../core/i18n.js";
 import type { Logger } from "../core/logger.js";
 import type { CodingAgent } from "../core/protocol.js";
@@ -16,6 +17,7 @@ export const TESTED_VERSIONS: Record<CodingAgent, string> = {
   codex: "0.157.1",
   opencode: "1.18.32",
   muse: "1.4.7",
+  dsh: "unverified (local help only)",
 };
 
 const SMOKE_TIMEOUT_SEC = 180;
@@ -45,7 +47,7 @@ async function version(bin: string, log: Logger): Promise<string> {
  */
 export async function runSmoke(opts: { agents: CodingAgent[]; out: (s: string) => void; log: Logger }): Promise<number> {
   const dir = mkdtempSync(join(tmpdir(), "agent-bridge-smoke-"));
-  const bins: Record<CodingAgent, string> = { claude: DEFAULT_CLAUDE_BIN, codex: DEFAULT_CODEX_BIN, opencode: DEFAULT_OPENCODE_BIN, antigravity: "agy", muse: DEFAULT_MUSE_BIN };
+  const bins: Record<CodingAgent, string> = { claude: DEFAULT_CLAUDE_BIN, codex: DEFAULT_CODEX_BIN, opencode: DEFAULT_OPENCODE_BIN, antigravity: "agy", muse: DEFAULT_MUSE_BIN, dsh: process.env.AGENT_BRIDGE_DSH_BIN ?? "dsh" };
   let failures = 0;
   try {
     for (const agent of opts.agents) {
@@ -59,6 +61,7 @@ export async function runSmoke(opts: { agents: CodingAgent[]; out: (s: string) =
       opts.out(t("smoke.start", { agent, version: v, note }));
       const run = (prompt: string, sessionId: string | null): Promise<DelegateResult> => {
         const base = { prompt, cwd: dir, sessionId, timeoutSec: SMOKE_TIMEOUT_SEC, log: opts.log };
+        if (agent === "dsh") return delegateToDsh({ ...base, bin, access: "read" });
         if (agent === "antigravity") return delegateToAntigravity({ ...base, bin, access: "read" });
         if (agent === "muse") return runMuse({ ...base, bin, access: "read" });
         if (agent === "codex") return delegateToCodex({ ...base, bin, sandbox: "read-only" });

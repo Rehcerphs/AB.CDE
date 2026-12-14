@@ -151,6 +151,7 @@ export function describeMuseEvent(ev: any): Step | null {
 }
 
 const DESCRIBERS: Record<CodingAgent, (ev: any) => Step | null> = {
+  dsh: () => null,
   antigravity: describeAntigravityEvent,
   codex: describeCodexEvent,
   claude: describeClaudeEvent,

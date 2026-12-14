@@ -13,7 +13,7 @@ export const INSTALL_MARKER = "agent-bridge";
 const PLUGIN_FILE = "agent-bridge.js";
 const SERVER_DIR = "agent-bridge";
 const SERVER_FILE = "server.mjs";
-const SKILL_REL = join("skills", "agent-bridge", "SKILL.md");
+const SKILL_REL = join("skills", "ab-cde-collaboration", "SKILL.md");
 const AGENTS_DIR = "agents";
 
 /** opencode's global config dir: $XDG_CONFIG_HOME/opencode or ~/.config/opencode (also on Windows). */
@@ -103,7 +103,7 @@ export function installOpencode(sourceDir: string, configDir: string = opencodeC
 }
 
 export function uninstallOpencode(configDir: string = opencodeConfigDir(), sourceDir: string | null = opencodeSourceDir()): InstallResult {
-  const targets = [join(configDir, "plugins", PLUGIN_FILE), join(configDir, "plugins", SERVER_DIR), join(configDir, "skills", "agent-bridge")];
+  const targets = [join(configDir, "plugins", PLUGIN_FILE), join(configDir, "plugins", SERVER_DIR), join(configDir, "skills", "ab-cde-collaboration")];
   // Immutable runtime versions remain for existing sessions, including after uninstall.
   if (sourceDir) targets.push(...agentCopies(sourceDir, configDir).map(([, to]) => to));
   return removeOwned(targets, configDir);

@@ -9,6 +9,9 @@ import type { ServerContext } from "./server.js";
 import { formatDecisionSummary } from "../core/decisions.js";
 import { finishHookTurn, reserveHook } from "./hook-ownership.js";
 import { RESULT_HEADER } from "../core/local-result-receipts.js";
+import { sessionParticipationAllows } from "../core/session-participation.js";
+import { claimInboxMessages } from "../core/inbox-alert-policy.js";
+import { WAKE_PROMPT } from "./codex-wake.js";
 
 /** Hook events agent-bridge subscribes to in both Claude Code and Codex. */
 export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PostToolUse" | "Stop" | "StopFailure" | "SubagentStart" | "SubagentStop" | "SessionEnd";
@@ -210,8 +213,11 @@ function boundedDelivery(ctx: ServerContext, candidates: readonly BridgeMessage[
   ].filter(Boolean).join("\n\n");
   const serialized = (once?: string) => (shown: BridgeMessage[], oversized: BridgeMessage[], deferred: BridgeMessage[]) =>
     JSON.stringify(wrap(compose(shown, oversized, deferred, once)));
-  const selection = selectForDelivery(candidates.filter((m) => !noted.has(m.id)).slice(0, HOOK_MAX_MESSAGES),
+  const selected = selectForDelivery(candidates.filter((m) => !noted.has(m.id)).slice(0, HOOK_MAX_MESSAGES),
     serialized(options.oncePrefix), formatMessage, undefined, serialized(""));
+  const claimed = new Set(claimInboxMessages(ctx.inboxAlerts, [...selected.shown, ...selected.oversized]).map(m => m.id));
+  const selection = { shown: selected.shown.filter(m => claimed.has(m.id)),
+    oversized: selected.oversized.filter(m => claimed.has(m.id)), deferred: selected.deferred };
   for (const m of selection.oversized) noted.add(m.id);
   const text = selection.shown.length || selection.oversized.length ? compose(selection.shown, selection.oversized, selection.deferred) : "";
   return { msgs: selection.shown, text };
@@ -325,13 +331,25 @@ function withinHook<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 export async function buildHookResponse(ctx: ServerContext, input: HookInput): Promise<HookOutput> {
+  const nativeSessionId = input.sessionId ?? ctx.node?.currentSessionId;
+  if (!input.subagent && nativeSessionId && !sessionParticipationAllows(ctx.home, { agent: ctx.agent, nativeSessionId })) {
+    // Learning a disconnected native identity must retire its anonymous bootstrap registration,
+    // but a stale hook must never disconnect a node attested to a different native session.
+    if (ctx.node && !ctx.node.currentSessionId) await ctx.node.setSessionId(nativeSessionId);
+    else if (ctx.node?.currentSessionId === nativeSessionId && ctx.node.isConnected) await ctx.node.disconnectSession();
+    return {};
+  }
+  if (ctx.node?.participating === false || nativeSessionId && !sessionParticipationAllows(ctx.home,
+    { agent: ctx.agent, nativeSessionId })) return {};
   // An authoritative native-child flag must be checked before prepare can observe its metadata.
   // Hosts without that flag still need a separate lineage solution; thread ids alone are not proof.
   if (input.signal?.aborted || input.subagent && (ctx.agent !== "claude" || !ctx.node || !input.agentId)) return {};
   const node = ctx.node;
   const main = !input.subagent && input.event !== "SessionEnd" && (ctx.agent === "codex" || ctx.agent === "claude") && node !== null && !ctx.headless;
-  const current = main ? reserveHook(ctx, input) : () => true;
-  if (!current) return {};
+  const reserved = main ? reserveHook(ctx, input) : () => true;
+  if (!reserved) return {};
+  const current = () => reserved() && node?.participating !== false && (!nativeSessionId ||
+    sessionParticipationAllows(ctx.home, { agent: ctx.agent, nativeSessionId }));
   const owningSession = input.sessionId ?? node?.currentSessionId;
   // A running main turn must block wake admission even if its metadata never completes.
   const busyAtIngress = main && !input.signal?.aborted && (input.event === "UserPromptSubmit" || input.event === "PostToolUse");
@@ -343,13 +361,14 @@ export async function buildHookResponse(ctx: ServerContext, input: HookInput): P
   input.signal?.addEventListener("abort", abort, { once: true });
   if (input.signal?.aborted) abort();
   try {
-    if (input.subagent) return await subagentHook(ctx, { ...input, signal: controller.signal });
+    if (input.subagent) { const output = await subagentHook(ctx, { ...input, signal: controller.signal }); return current() ? output : {}; }
     if (input.event === "SessionEnd") {
       dropPendingCompletions(ctx);
       if (ctx.agent === "claude" && node && !node.wasReplaced && node.currentSessionId === input.sessionId) await withinHook(node.nativeChildrenEnd(), controller.signal);
       return {};
     }
-    return await runHook(ctx, { ...input, signal: controller.signal }, current, busyAtIngress);
+    const output = await runHook(ctx, { ...input, signal: controller.signal }, current, busyAtIngress);
+    return current() ? output : {};
   }
   catch (err) {
     if (!controller.signal.aborted) throw err;
@@ -364,6 +383,7 @@ export async function buildHookResponse(ctx: ServerContext, input: HookInput): P
 async function runHook(ctx: ServerContext, input: HookInput, current: () => boolean, busyAtIngress: boolean): Promise<HookOutput> {
   if (input.prepare) await withinHook(input.prepare(() => current() && !input.signal?.aborted), input.signal!);
   if (!current()) return {};
+  if (input.sessionId && !sessionParticipationAllows(ctx.home, { agent: ctx.agent, nativeSessionId: input.sessionId })) return {};
   const node = ctx.node;
   if (!node) return subagentHook(ctx, input);
   // A headless `claude -p` run is not a session: its hooks must not join the bridge or take mail.
@@ -401,7 +421,7 @@ async function runHook(ctx: ServerContext, input: HookInput, current: () => bool
   // A wake-up's messages reached the session if a turn is running (tool calls, turn end); if a prompt or a new
   // session comes first, the wake-up was lost and they are shown again below.
   // The wake-up's own turn starts with a prompt carrying its text: that is delivery, not a new user prompt.
-  const wakeTurn = input.event === "UserPromptSubmit" && Boolean(input.prompt?.includes(WAKE_HEADER));
+  const wakeTurn = input.event === "UserPromptSubmit" && Boolean(input.prompt?.includes(WAKE_HEADER) || input.prompt === WAKE_PROMPT);
   // The mod's wake prompt carries its message ids: shown now, wherever they were handed out (AB-396).
   if (wakeTurn) ctx.wakeDelivery?.confirmPrompt?.(input.prompt!);
   // AB-494: a user turn lasts until its Stop. Whatever continues after a Stop (a Stop hook that delivers mail and
@@ -426,10 +446,11 @@ async function runHook(ctx: ServerContext, input: HookInput, current: () => bool
         peers.length ? `Peers online:\n${peers.map((p) => formatPeer(p)).join("\n")}` : "No other agents are online right now.",
         ...formatMachineSkew(peers),
       ];
-      lines.push(...new MessageWaitStore(ctx.home).pending(node).map(resumeWaitHint));
+      if (!ctx.inboxAlerts || ctx.inboxAlerts.settings().enabled) lines.push(...new MessageWaitStore(ctx.home).pending(node).map(resumeWaitHint));
       // AB-404: oversized messages listed by id before still count: they stay unread, and after /clear or a
       // compaction the model no longer knows about them.
-      const unread = node.unread().filter((m) => !isQuietMessage(m) && !completionAwaitingReceipt(ctx, m.id) && !ctx.wakeDelivery?.inFlight?.(m.id)).length;
+      const pending = node.unread().filter((m) => !isQuietMessage(m) && !completionAwaitingReceipt(ctx, m.id) && !ctx.wakeDelivery?.inFlight?.(m.id));
+      const unread = channel ? 0 : claimInboxMessages(ctx.inboxAlerts, pending).length;
       const decisions = await withinHook(node.decisions({ scope: { project: ctx.cwd() } }).catch(() => []), input.signal!);
       if (!current()) return {};
       const summary = formatDecisionSummary(decisions);

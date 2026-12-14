@@ -16,15 +16,17 @@ export const MARKETPLACE_REPO = "rennerdo30/agent-bridge";
 export const MARKETPLACE_NAME = "agent-bridge";
 export const PLUGIN_ID = `agent-bridge@${MARKETPLACE_NAME}`;
 
-export type Tool = "claude" | "codex" | "opencode" | "antigravity" | "muse";
+export type Tool = "claude" | "codex" | "opencode" | "antigravity" | "muse" | "dsh";
+// DSH requires explicit selection; default install/update must not touch its profiles.
 export const TOOLS: readonly Tool[] = ["claude", "codex", "opencode", "antigravity", "muse"];
 export type Action = "install" | "update" | "uninstall";
 
 /** One step: either an official CLI command, or the opencode file copy (opencode has no plugin CLI for this). */
-export type Step = { kind: "command"; bin: string; args: string[]; allowFailure?: boolean } | { kind: "opencode"; action: Action } | { kind: "antigravity"; action: Action } | { kind: "muse"; action: Action } | { kind: "live-update"; tool: "claude" | "codex" };
+export type Step = { kind: "command"; bin: string; args: string[]; allowFailure?: boolean } | { kind: "dsh"; action: Action } | { kind: "opencode"; action: Action } | { kind: "antigravity"; action: Action } | { kind: "muse"; action: Action } | { kind: "live-update"; tool: "claude" | "codex" };
 
 /** The exact official commands for each tool and action. Nothing else is ever run. */
 export function planFor(tool: Tool, action: Action): Step[] {
+  if (tool === "dsh") return [{ kind: "dsh", action }];
   if (tool === "antigravity") return [{ kind: "antigravity", action }];
   if (tool === "muse") return [{ kind: "muse", action }];
   if (tool === "claude") {
@@ -62,6 +64,7 @@ export function planFor(tool: Tool, action: Action): Step[] {
 }
 
 export function describeStep(step: Step): string {
+  if (step.kind === "dsh") return "DSH uses existing native headless profile. Automatic profile/hook installation is unsupported; no files changed. Configure dshBin in Bridge config; extensions.enabled.dsh and explicit originating-session opt-in are both required. Native DSH_PERMISSION_MODE is the permission ceiling (default read-only).";
   if (step.kind === "command") return `${step.bin} ${step.args.join(" ")}`;
   if (step.kind === "antigravity") return `${step.action} immutable Antigravity plugin (keep all old versions)`;
   if (step.kind === "muse") return step.action === "install" ? "install Muse plugin via muse plugins, then approve its capabilities" : step.action === "update" ? "update Muse plugin via muse plugins; if it was enabled, enable and approve it again (review otherwise)" : "uninstall Muse plugin via muse plugins";
@@ -110,6 +113,10 @@ export async function runInstaller(opts: InstallerOptions): Promise<number> {
   let failures = 0;
   try {
     for (const tool of opts.tools) {
+      if (tool === "dsh") {
+        opts.out(describeStep({ kind: "dsh", action: opts.action }));
+        continue;
+      }
       const bin = tool === "antigravity" ? "agy" : tool;
       if (!resolveBinary(bin)) {
         opts.out(t("installer.notFound", { tool }));
@@ -139,6 +146,7 @@ export async function runInstaller(opts: InstallerOptions): Promise<number> {
         }
       }
       for (const step of steps) {
+        if (step.kind === "dsh") continue;
         if (step.kind === "antigravity") {
           try {
             const source = antigravitySourceDir();
@@ -208,6 +216,6 @@ export async function runInstaller(opts: InstallerOptions): Promise<number> {
 }
 
 export function parseInstallerArgs(action: Action, rest: string[]): InstallerOptions["tools"] {
-  const picked = rest.filter((a) => (TOOLS as readonly string[]).includes(a)) as Tool[];
+  const picked = rest.filter((a) => a === "dsh" || (TOOLS as readonly string[]).includes(a)) as Tool[];
   return picked.length ? picked : [...TOOLS];
 }

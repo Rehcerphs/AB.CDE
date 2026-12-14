@@ -1,0 +1,1 @@
+module.exports = { content: ['./App.tsx', './src/**/*.{ts,tsx}'], presets: [require('nativewind/preset')], theme: { extend: { fontFamily: { sans: ['Inter', 'Segoe UI', 'system-ui', 'sans-serif'] } } }, plugins: [] };

@@ -7,6 +7,7 @@ import { BridgeClient } from "../src/core/client.js";
 import { loadOrCreateToken } from "../src/core/token.js";
 import type { BridgeMessage } from "../src/core/protocol.js";
 import { nullLogger } from "../src/core/logger.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
 import { attachDashboardJobControl } from "../src/mcp/dashboard-control.js";
 import { acquireLock, JobManager } from "../src/mcp/jobs.js";
 import { makeEnv, until, type TestEnv } from "./helpers.js";
@@ -58,6 +59,9 @@ it.each(["settings", "handoff"])("rejects a non-owner's %s command and logs with
 
 it.each(["ready", "deferred"])("authorizes a granted master for message and settings, but checks all handoff roots (%s persistence)", async persistence => {
   const owner = env.node("claude-owner"), master = env.node("codex-master", "codex"), target = env.node("claude-target");
+  const nativeSessionId = "dashboard-handoff-target";
+  await target.setSessionId(nativeSessionId);
+  saveSessionParticipation(env.home, { agent: "claude", nativeSessionId }, { acceptingJobs: true });
   await owner.start(); await master.start(); await target.start();
   jobs = new JobManager(owner, nullLogger, join(env.home, JOBS_FILE));
   attachDashboardJobControl(owner, jobs, nullLogger);

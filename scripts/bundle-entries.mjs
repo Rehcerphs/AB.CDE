@@ -3,6 +3,7 @@ export const ENTRIES = {
   server: "src/mcp/launcher.ts",
   worker: "src/mcp/main.ts",
   cli: "src/cli/main.ts",
+  "antigravity-sidecar": "src/mcp/antigravity-sidecar.ts",
   "history-worker": "src/core/history-worker.ts",
   "backup-worker": "src/core/backup-worker.ts",
   "outcome-worker": "src/core/outcome-worker.ts",

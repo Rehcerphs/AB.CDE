@@ -4,12 +4,14 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { fork, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { INBOX_ALERT_INTERVAL_MS, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { makeEnv, until, type TestEnv } from "./helpers.js";
 import { QUEUE_TIMEOUT_MS } from "../src/mcp/codex-wake.js";
 let env: TestEnv, native: ChildProcess | undefined, client: Client | undefined;
 beforeEach(() => { env = makeEnv(); });
-afterEach(async () => { await client?.close(); if (native) { native.kill(); await new Promise<void>(resolve => native!.exitCode !== null ? resolve() : native!.once("exit", () => resolve())); } await env.cleanup(); client = undefined; native = undefined; });
+afterEach(async () => { await client?.close(); if (native) { native.kill(); await new Promise<void>(resolve => native!.exitCode !== null || native!.signalCode !== null ? resolve() : native!.once("exit", () => resolve())); } await env.cleanup(); client = undefined; native = undefined; });
 it.each(["main", "secondary"])("idle Codex %s consumes broadcast and subsequent direct mail through native queue without owner input", async role => {
   const project = join(env.home, "project"); mkdirSync(project);
   execFileSync("git", ["init", project], { windowsHide: true, stdio: "ignore" });
@@ -29,6 +31,7 @@ it.each(["main", "secondary"])("idle Codex %s consumes broadcast and subsequent 
   await client.connect(transport);
   const call = (name:string,args={}) => client!.callTool({name,arguments:args,_meta:{threadId:"native-thread","codex/sandbox-state-meta":{sandboxCwd:project}}});
   await call("peers");
+  await call("session_participation", { action: "options", options: { automaticHandling: true, inboxAlerts: true } });
   await sender.send({to:"idle-codex",body:"RETAINED_QUIET_COPY",conversationId:"siblings-finished:note"});
   const consumed: string[] = [], errors: unknown[] = [];
   let idleReports = 0;
@@ -45,6 +48,14 @@ it.each(["main", "secondary"])("idle Codex %s consumes broadcast and subsequent 
   // until that command settles; native idle alone is not readiness for measuring a later wake.
   writeFileSync(queueRelease, "");
   await until(() => diagnosticOutput.includes("codex accepted queued wake message"), QUEUE_TIMEOUT_MS);
+  // Age the fixture alert so the second wake exercises a new eligible delivery.
+  const ledger = new DatabaseSync(join(env.home, "inbox-alerts.sqlite"));
+  try {
+    ledger.prepare("UPDATE sessions SET last_attempt = ? WHERE session = ?")
+      .run(Date.now() - INBOX_ALERT_INTERVAL_MS, inboxAlertSessionKey("codex", "native-thread"));
+  } finally {
+    ledger.close();
+  }
   // This host completed its queued native turn without bridge activity hooks, as in the live incident.
   await sender.send({to:"idle-codex",body:"DIRECT_NATIVE_PROOF"});
   await until(()=>idleReports===2 || errors.length>0);

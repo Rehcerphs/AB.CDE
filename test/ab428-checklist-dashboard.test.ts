@@ -1,8 +1,8 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { expect, it, vi } from "vitest";
-import { UI_PAGE } from "../src/cli/ui-page.js";
 
 // AB-428: the dashboard shows a job's checklist progress on its row and the list in the job view, escaped.
-const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+const script = dashboardScript;
 function page() {
   const elements = new Map<string, any>();
   const element = (id: string): any => {

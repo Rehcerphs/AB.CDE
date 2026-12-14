@@ -11,6 +11,8 @@ import { recoverJobRecord } from "../core/job-recovery.js";
 import { handoffSchema } from "../core/job-handoff.js";
 import { currentDashboardKey, loadDashboardKey } from "./dashboard-key.js";
 import { UI_RECOVERY_PAGE } from "./ui-recovery.js";
+import { readDashboardAsset, monochromeLegacyPage } from "./dashboard-assets.js";
+import { handleContextRequest } from "../extensions/context.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { MobileDesktopAdmin } from "../mobile/desktop.js";
@@ -49,6 +51,8 @@ import { doctor } from "../core/doctor.js";
 import { MAX_HISTORY_LIMIT, searchMessages } from "../core/message-history.js";
 import { DEFAULT_RUN_PAGE_SIZE, pageRuns } from "../core/run-history.js";
 import { type TranscriptPaths } from "../core/transcripts/index.js";
+import { findAntigravityChats } from "../core/transcripts/antigravity.js";
+import { workspaceGit, workspacePath } from "./workspace-inspection.js";
 import { localT3HistoryRoot, transcriptPaths } from "../core/transcripts/common.js";
 import { t3LocalSessions, t3SessionInfo, transcriptPrompts, type T3SessionInfo } from "../core/t3-sessions.js";
 import { sessionChatTitle } from "../core/session-titles.js";
@@ -65,6 +69,8 @@ export type { RunSummary, DashboardPeer, StoredJobView } from "../core/dashboard
 import { dashboardError } from "../network/remote-dashboard.js";
 import { markRemoteDashboard } from "../network/dashboard-projection.js";
 import { readBodyText } from "../core/http-body.js";
+import { handleExtensionRequest } from "../extensions/http.js";
+import { handleSessionParticipation } from "./session-participation-api.js";
 import { dashboardRequestSchema, isDashboardReadPath, DASHBOARD_TIMEOUT_MS, type DashboardReadRequest, type DashboardReadResult } from "../network/dashboard-protocol.js";
 
 /**
@@ -152,7 +158,7 @@ async function brokerPeers(pipe: string, token: string, log: Logger): Promise<{ 
 
 function send(res: ServerResponse, status: number, body: unknown, type = "application/json; charset=utf-8"): void {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" });
-  res.end(typeof body === "string" ? body : JSON.stringify(body));
+  res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -221,6 +227,8 @@ export interface UiOptions {
   brokerDaemon?: BridgeNodeOptions["daemon"];
   /** @deprecated Embedded hosting is the default whenever brokerDaemon is omitted. */
   embeddedCompatibility?: boolean;
+  /** Local build output override for isolated previews/tests, never HTTP input. */
+  dashboardAssets?: string;
 }
 
 /** The paired PCs' runs in /api/state are re-fetched in the background at most this often. */
@@ -360,6 +368,33 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
     }
     if (!tokensEqual(cookieSecret(req), activeSecret)) return send(res, 403, UI_RECOVERY_PAGE, "text/html; charset=utf-8");
 
+    if (url.pathname.startsWith("/api/extensions/")) {
+      if (req.headers.host !== `127.0.0.1:${req.socket.localPort}` || url.search) return send(res, 403, { error: "local_dashboard_required" });
+      if (req.method !== "GET" && req.method !== "POST") return send(res, 405, { error: "method_not_allowed" });
+      let body: Record<string, unknown> | undefined;
+      if (req.method === "POST") {
+        if (req.headers["x-agent-bridge"] !== "1" || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) return send(res, 403, { error: "dashboard_json_required" });
+        if (req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) return send(res, 403, { error: "local_dashboard_origin_required" });
+        try { body = await readJson(req); }
+        catch { return send(res, 400, { error: "invalid_json" }); }
+      }
+      // Resolve only this request's live registrations. Display names and native
+      // thread ancestors must not authorize another process's extension grant.
+      const live = await brokerPeers(opts.pipe, token, opts.log);
+      const resolveSession = (id: string): string | null => {
+        const matches = live.peers.filter(p => p.id === id && !p.host && !p.jobAgent && p.agent !== "other");
+        const peer = matches.length === 1 ? matches[0] : undefined;
+        return peer ? JSON.stringify([peer.id, peer.startedAt, peer.sessionId]) : null;
+      };
+      const result = url.pathname === "/api/extensions/context" || url.pathname.startsWith("/api/extensions/context/")
+        ? await handleContextRequest({ home: opts.home, method: req.method, path: url.pathname, body, peers: live.peers, resolveSession })
+        : url.pathname === "/api/extensions/participation"
+        ? await handleSessionParticipation(opts.home, req.method, body, live.peers, args => networkRequest("sessionParticipation", args))
+        : await handleExtensionRequest({ home: opts.home, method: req.method, path: url.pathname, body, resolveSession });
+      res.setHeader("cache-control", "no-store");
+      return send(res, result?.status ?? 404, result?.body ?? { error: "unknown_extension_route" });
+    }
+
     if (req.method === "GET" && url.pathname === "/api/mobile/status" && opts.mobileStatus) {
       if (req.headers.host !== `127.0.0.1:${req.socket.localPort}` || url.search) return send(res, 403, { code: "desktop_origin" });
       const status = opts.mobileStatus(); return send(res, 200, { state: status === "ready" ? "ready" : safeMobileStatus(status) });
@@ -392,7 +427,13 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
 
     const mobileReady = !!opts.mobileAdmin?.isReady() && (!opts.mobileStatus || opts.mobileStatus() === "ready");
     const mobileUnavailable = opts.mobileStatus && !mobileReady ? safeMobileStatus(opts.mobileStatus()) : url.searchParams.has("phonesStatus") ? safeMobileStatus(url.searchParams.get("phonesStatus")) : undefined;
-    if (req.method === "GET" && url.pathname === "/") return send(res, 200, mobileDashboardPage(mobileReady, mobileUnavailable), "text/html; charset=utf-8");
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/workspace" || url.pathname.startsWith("/workspace/"))) {
+      const asset = readDashboardAsset(url.pathname, opts.dashboardAssets);
+      if (asset) { res.setHeader("cache-control", "no-store"); return send(res, 200, asset.data, asset.type); }
+      if (url.pathname !== "/") return send(res, 404, { error: "dashboard_build_unavailable" });
+      return send(res, 200, mobileDashboardPage(mobileReady, mobileUnavailable), "text/html; charset=utf-8");
+    }
+    if (req.method === "GET" && url.pathname === "/classic/") return send(res, 200, monochromeLegacyPage(mobileDashboardPage(mobileReady, mobileUnavailable), url.searchParams.get("embedded") === "1"), "text/html; charset=utf-8");
     if (req.method === "POST" && url.pathname === "/api/coordinator/availability") {
       if (req.headers["x-agent-bridge"] !== "1") return send(res, 403, { error: "missing header" });
       const body = await readJson(req);
@@ -416,6 +457,28 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.codexSubagents !== "number" || !Number.isInteger(body.codexSubagents) || body.codexSubagents < 0 || body.codexSubagents > MAX_CODEX_SUBAGENTS) return send(res, 400, { error: `codexSubagents must be an integer from 0 to ${MAX_CODEX_SUBAGENTS}` });
       saveConfigValue(opts.home, "codexSubagents", body.codexSubagents);
       return send(res, 200, nativeDefaults());
+    }
+    if (req.method === "POST" && url.pathname === "/api/local/workspace/inspect") {
+      const origin = `http://127.0.0.1:${req.socket.localPort}`;
+      if (`http://${req.headers.host}` !== origin || req.headers["x-agent-bridge"] !== "1" ||
+          req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin && req.headers.origin !== origin)) {
+        return send(res, 403, { error: "local_dashboard_required" });
+      }
+      let body: Record<string, unknown>;
+      try { body = await readJson(req); }
+      catch { return send(res, 400, { error: "Enter an absolute local file or folder path." }); }
+      const entry = await workspacePath(body.path);
+      if (!entry) return send(res, 404, { error: "No accessible local file or folder at that path." });
+      res.setHeader("cache-control", "no-store");
+      const git = body.git === true && entry.kind === "folder" ? await workspaceGit(entry.path, opts.log) : undefined;
+      return send(res, 200, { ...entry, git });
+    }
+    if (req.method === "GET" && url.pathname === "/api/local/antigravity/chats") {
+      if (req.headers.host !== `127.0.0.1:${req.socket.localPort}`) return send(res, 403, { error: "local_dashboard_required" });
+      const query = (url.searchParams.get("q") ?? "").trim();
+      if (query.length > 256) return send(res, 400, { error: "Search is too long." });
+      res.setHeader("cache-control", "no-store");
+      return send(res, 200, { chats: findAntigravityChats(opts.transcripts ?? transcriptPaths(), query) });
     }
     if (req.method === "GET" && url.pathname === "/api/storage") return send(res, 200, doctor(opts.home));
     if (req.method === "GET" && url.pathname === "/api/archive/messages") {

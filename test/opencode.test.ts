@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { z } from "zod";
@@ -11,6 +12,8 @@ import { parseOpencodeJsonl, unwrapNpmShim } from "../src/core/delegate.js";
 import { watchServeOutput } from "../src/core/opencode-served.js";
 import { resolveDbPath, resolvePipePath } from "../src/core/paths.js";
 import { loadOrCreateToken } from "../src/core/token.js";
+import { saveSessionParticipation } from "../src/core/session-participation.js";
+import { InboxAlertPolicy, inboxAlertSessionKey } from "../src/core/inbox-alert-policy.js";
 import { jsonSchemaToZodShape } from "../src/opencode/schema.js";
 
 const REPO = join(import.meta.dirname, "..");
@@ -106,7 +109,7 @@ describe("installers", () => {
         "/agents/claude.md",
         "/agents/codex.md",
         "/plugins/agent-bridge.js",
-        "/skills/agent-bridge/SKILL.md",
+        "/skills/ab-cde-collaboration/SKILL.md",
       ]);
       expect(res.files.some((file) => file.includes("plugin-versions"))).toBe(true);
       expect(readFileSync(join(cfg, "plugins", "agent-bridge.js"), "utf8")).toContain("export { default }");
@@ -142,6 +145,7 @@ describe("opencode plugin", () => {
   let hooks: any;
   let peer: BridgeNode;
   let activeStopCalls = 0;
+  const idleMailId = randomUUID(), busyMailId = randomUUID();
   let restoreCallTool: (() => void) | undefined;
 
   beforeAll(async () => {
@@ -158,6 +162,10 @@ describe("opencode plugin", () => {
     process.env.AGENT_BRIDGE_NAME = "opencode-test";
     process.env.AGENT_BRIDGE_LINGER_SEC = "5";
     writeFileSync(join(home, "config.json"), "{}");
+    saveSessionParticipation(home, { agent: "opencode", nativeSessionId: "ses_A" }, { automaticHandling: true, inboxAlerts: true });
+    // The two fixture delivery paths share one alert reservation.
+    const mail = [idleMailId, busyMailId].map(id => ({ id, conversationId: "fixture-opencode-mail" }));
+    expect(new InboxAlertPolicy(home).reserve(inboxAlertSessionKey("opencode", "ses_A"), mail, { enabled: true }).allowed).toBe(true);
     const client = {
       session: {
         promptAsync: async (opts: any) => {
@@ -199,7 +207,7 @@ describe("opencode plugin", () => {
 
     // Session finishes its turn; the listen window is open because it just sent a message.
     await hooks.event({ event: { type: "session.status", properties: { sessionID: "ses_A", status: { type: "idle" } } } });
-    await peer.send({ to: got!.from.name, body: "pong from claude", replyTo: got!.id });
+    await peer.send({ to: got!.from.name, body: "pong from claude", replyTo: got!.id, messageId: idleMailId });
     const replies = () => prompts.filter((p) => p.text.includes("pong from claude"));
     await expect.poll(() => replies().length, { timeout: 8_000 }).toBe(1);
     expect(replies()[0]).toMatchObject({ id: "ses_A", noReply: false });
@@ -210,7 +218,7 @@ describe("opencode plugin", () => {
     // The previous idle test can still have a Stop RPC in flight. It may validly
     // store busy mail itself; drain it before exercising the model-step path.
     await expect.poll(() => activeStopCalls, { timeout: 8_000 }).toBe(0);
-    await peer.send({ to: "opencode-test", body: "while you work" });
+    await peer.send({ to: "opencode-test", body: "while you work", messageId: busyMailId });
     const output = { system: [] as string[] };
     const before = prompts.length;
     await expect.poll(async () => {

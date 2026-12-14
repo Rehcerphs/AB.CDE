@@ -8,7 +8,7 @@ export const isClaudeMailTool = (name: string): boolean => (CLAUDE_MAIL_TOOLS as
  * internal: the host mod refuses model tool.call events for it, leaving native hooks intact. */
 export const CLAUDE_SCOPED_TOOLS = [
   ...CLAUDE_MAIL_TOOLS, "health", "ask_owner", "withdraw_owner_question", "decide", "decisions",
-  "project_main", "coordinator_availability", "peers", "send", "send_status", "native_child_grant",
+  "project_main", "coordinator_availability", "session_participation", "peers", "send", "send_status", "native_child_grant",
   "network_status", "resource_slots", "send_files", "fetch_files", "cancel_transfer",
   "max_subagents", "auto_wake", "usage_limits", "list_models", "dashboard", "set_job_outcome",
   "handoff_subagents", "message_subagent", "cancel_subagent", "pause_subagent", "resume_subagent", "report_progress",

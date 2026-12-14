@@ -1,6 +1,7 @@
+import { dashboardScript } from "./dashboard-script.js";
 import { describe, expect, it } from "vitest";
 import { renderMarkdown as md } from "../src/cli/markdown.js";
-import { MARKDOWN_SOURCE, UI_PAGE } from "../src/cli/ui-page.js";
+import { MARKDOWN_SOURCE } from "../src/cli/ui-page.js";
 
 describe("dashboard markdown", () => {
   it("renders what agents write", () => {
@@ -21,7 +22,7 @@ describe("dashboard markdown", () => {
 
   it("is embedded in the page and runs there", () => {
     // The main script is the last one (a tiny theme script runs first in <head>).
-    const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+    const script = dashboardScript;
     expect(() => new Function(script)).not.toThrow();
     expect(script).toContain(MARKDOWN_SOURCE);
     // Run the embedded copy the way the page does (no bundler helpers around).
@@ -32,7 +33,7 @@ describe("dashboard markdown", () => {
 
 describe("dashboard steps", () => {
   // The page's own functions, run without a DOM.
-  const script = UI_PAGE.split("<script>").pop()!.split("</script>")[0]!;
+  const script = dashboardScript;
   const stub = "const document = { getElementById: () => null, documentElement: { dataset: {} }, addEventListener() {} }; const window = { addEventListener() {} }; const location = { hash: '' }; const localStorage = { getItem: () => null, setItem() {} }; const setInterval = () => 0; const fetch = () => new Promise(() => {});";
   const stepsHtml = new Function(`${stub}\ntry { ${script} } catch {}\nreturn stepsHtml;`)() as (text: string, agent: string, run: unknown) => string;
   const count = (html: string, s: string) => html.split(s).length - 1;

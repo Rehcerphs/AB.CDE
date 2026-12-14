@@ -170,3 +170,16 @@ it("admits a post-session retry with a fresh permit that an old callback cannot 
   expect(leases()).toEqual([]);
   expect(logs()[0]).toContain("Exact context 10");
 });
+
+it("preserves a native getter-only cancellation while releasing preparation resources", async () => {
+  preparation.wait = new Promise<void>(() => {});
+  const native = vi.spyOn(DELEGATION_TARGETS.codex, "run");
+  const run = start(9);
+  await until(() => preparation.calls === 1);
+  const cancellation = new DOMException("Exact native cancellation", "AbortError");
+  run.controller.abort(cancellation);
+  await expect(run.result).rejects.toBe(cancellation);
+  expect(native).not.toHaveBeenCalled();
+  expect(startupSlots()).toEqual([]);
+  expect(leases()).toEqual([]);
+});

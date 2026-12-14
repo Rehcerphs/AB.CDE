@@ -32,7 +32,7 @@ it("flushes synthetic native completion and exits while its parent HTTP listener
   child.stdout.on("data", bytes => { stdout += bytes; }); child.stderr.on("data", bytes => { stderr += bytes; });
   const exited = once(child, "exit");
   try {
-    child.stdin.end(`fixture_marker=${marker} fixture_release=${release} Hold generated context.`);
+    child.stdin.end(`fixture_marker=${JSON.stringify(marker)} fixture_release=${JSON.stringify(release)} Hold generated context.`);
     expect(await exited).toEqual([0, null]);
     expect(stderr).toBe(""); expect(server.listening).toBe(true);
     const result = stdout.trim().split("\n").map(line => JSON.parse(line)).find(value => value.type === "result");
