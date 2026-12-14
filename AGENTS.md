@@ -1,5 +1,16 @@
 # Agent rules
 
+## This fork
+
+This checkout belongs to the user at https://github.com/Rehcerphs/agent-bridge.
+Read TENETS.md for this fork's feature contract. The current Codex session directs
+the work. Refer to the owner as the user in handoffs. Use the user's fork for
+remote branches and pull requests. Use Codex <codex@localhost> as a local fallback
+Git author until the user supplies their preferred identity. Upstream author
+identities, Pair Desk requirements and machine-specific paths below describe
+upstream development and do not apply to this fork. Keep the running installed
+Agent Bridge server and its profile untouched. Run tests against isolated homes.
+
 ## Delegation
 
 Agent Bridge is any to any: Claude, Codex, opencode and Antigravity may delegate to every coding agent, including their own kind. Never restrict targets by caller kind. Preserve depth, slot, ownership and hop guards.
