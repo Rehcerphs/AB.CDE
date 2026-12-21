@@ -1,0 +1,107 @@
+/* Only the mounted workspace sets data-bridge-theme. Classic owns its document. */
+html[data-bridge-theme] {
+  color-scheme: dark;
+  --bridge-focus: #89d9ff;
+  --bridge-edge: #828995;
+  --bridge-text: #f5f5f5;
+  --bridge-panel: #171717;
+  --bridge-muted: #bdbdbd;
+  --bridge-action: #7dd3fc;
+  --bridge-active: #082f49;
+  --bridge-warning: #fcd34d;
+}
+html[data-bridge-theme="light"] {
+  color-scheme: light;
+  --bridge-focus: #034990;
+  --bridge-edge: #677587;
+  --bridge-text: #192231;
+  --bridge-panel: #fff;
+  --bridge-muted: #455362;
+  --bridge-action: #064f8e;
+  --bridge-active: #dbeafe;
+  --bridge-warning: #814000;
+  --bridge-page: #f3f6fa;
+  --bridge-line: #c4cdd8;
+}
+html[data-bridge-theme] .bridge-theme-picker {
+  display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap;
+  padding-inline: .5rem; color: var(--bridge-text); font: 14px/1.5 system-ui,sans-serif;
+}
+html[data-bridge-theme] .bridge-theme-picker select {
+  font: inherit; color: inherit; background: var(--bridge-panel);
+  border: 1px solid var(--bridge-edge); border-radius: 8px; min-height: 44px;
+  padding: .5rem; cursor: pointer;
+}
+html[data-bridge-theme] #root p a { text-decoration: underline; text-underline-offset: .15em; }
+html[data-bridge-theme="light"] #root button.bridge-section-link { color: var(--bridge-text); }
+html[data-bridge-theme="light"] #root button.bridge-section-link[aria-selected=true] {
+  background: var(--bridge-active);
+  border-color: var(--bridge-action);
+}
+html[data-bridge-theme] #root :focus-visible {
+  outline: 3px solid var(--bridge-focus) !important; outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--bridge-panel);
+  scroll-margin: 8px;
+}
+html[data-bridge-theme] #root :is(input, textarea, select, button, [role=button]) {
+  max-width: 100%; min-width: 0;
+}
+html[data-bridge-theme] #root :is(input, textarea, select, button, [role=button][class~="border"]) {
+  border-color: var(--bridge-edge) !important;
+}
+html[data-bridge-theme] #root :is([dir=auto], summary, a, button, [role=button]) {
+  overflow-wrap: anywhere;
+}
+html[data-bridge-theme] #root :is([aria-current=page], [aria-selected=true], [aria-pressed=true]) {
+  box-shadow: inset 0 -3px var(--bridge-action);
+}
+html[data-bridge-theme="dark"] #root :is(.text-neutral-500, .text-sky-300\/60, .text-sky-300\/70) {
+  color: var(--bridge-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-bridge-theme], html[data-bridge-theme] #root,
+  html[data-bridge-theme] #root *, html[data-bridge-theme] #root *::before, html[data-bridge-theme] #root *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+}
+
+/* NativeWind utility classes and the dashboard's HTML sections share one palette. */
+html[data-bridge-theme="light"],
+html[data-bridge-theme="light"] body,
+html[data-bridge-theme="light"] #root,
+html[data-bridge-theme="light"] #root :is(.bg-\[\#111111\], .bg-\[\#1b1b1b\], .bg-neutral-950, .bg-neutral-800, .ab-diag th, .ab-capacity article) {
+  color: var(--bridge-text); background-color: var(--bridge-page);
+}
+html[data-bridge-theme="light"] #root * {scrollbar-color: #758599 #edf2f7}
+html[data-bridge-theme="light"] #root :is(.bridge-header, .bridge-navigation, .work-grid section, .bg-\[\#161616\], .bg-\[\#171717\],
+    .bg-neutral-900, .ab-capacity, .ab-diag section, .ab-settings section, .ab-owner, .ab-settings button, .ab-owner button, .session-settings button, .work-row button, .ab-diag button) {
+  background-color: var(--bridge-panel); color: var(--bridge-text); border-color: var(--bridge-line);
+}
+html[data-bridge-theme="light"] #root :is(.work-row, .border-neutral-800, .border-neutral-700, .ab-diag td, .ab-diag th) {border-color: var(--bridge-line)}
+html[data-bridge-theme="light"] #root :is(.ab-diag, .session-settings, .work-grid, .quick-links, .text-white, .text-neutral-100, .text-neutral-200, .text-neutral-300) {color: var(--bridge-text)}
+html[data-bridge-theme="light"] #root :is(.text-neutral-400, .text-neutral-500, .session-settings p, .work-grid small, .bridge-navigation small, .ab-capacity small, .ab-diag small, .ab-settings small, .ab-owner small) {color: var(--bridge-muted)}
+html[data-bridge-theme="light"] #root :is(a, .session-settings a, .ab-diag button, .ab-diag summary, .ab-settings summary, .ab-settings button, .ab-owner button, .ab-capacity button, .ab-capacity summary, .text-blue-300, .text-sky-300, .text-sky-300\/60, .text-sky-300\/70) {color: var(--bridge-action) !important}
+html[data-bridge-theme="light"] #root :is(.bg-sky-950, .bridge-section-link[aria-current=page], .bridge-section-link:hover, .bg-neutral-700, .hover\:bg-neutral-800:hover, .hover\:bg-neutral-900:hover) {
+  color: var(--bridge-text); background-color: var(--bridge-active); border-color: var(--bridge-action);
+}
+html[data-bridge-theme="light"] #root :is(select, textarea, input:not([type=checkbox]):not([type=radio])) {
+  background: var(--bridge-panel) !important; color: var(--bridge-text) !important;
+}
+html[data-bridge-theme="light"] #root :is(input, textarea)::placeholder {color: var(--bridge-muted) !important; opacity: 1}
+html[data-bridge-theme="light"] #root :is(.quick-links .waiting-link, .work-grid .attention h2) {
+  color: var(--bridge-warning) !important; background-color: #fff2d6; border-color: #ad7523;
+}
+html[data-bridge-theme="light"] #root :is(.text-amber-300, .ab-capacity .cap-warning, .ab-diag [role=status], .ab-settings [role=status], .ab-settings .set-review, .ab-owner [role=status]) {color: var(--bridge-warning)}
+html[data-bridge-theme="light"] #root :is(.text-green-400, .text-emerald-400) {color: #095f41}
+html[data-bridge-theme="light"] #root .bg-red-950 {background-color: #ffeded}
+html[data-bridge-theme="light"] #root :is(.text-red-200, .text-red-300, [role=alert]) {color: #a31923}
+html[data-bridge-theme="light"] #root .ab-capacity .cap-bar {background-color: #354150}
+/* Inline React Native Web bubble colors also appear on their SVG tails. */
+html[data-bridge-theme="light"] #root :is([style*="background-color: rgb(48, 48, 48)"], [style*="background-color: rgb(29, 29, 29)"]) {
+  background-color: #edf2f7 !important; border-color: var(--bridge-line) !important;
+}
+html[data-bridge-theme="light"] #root path[fill="#303030"] {fill: #edf2f7}

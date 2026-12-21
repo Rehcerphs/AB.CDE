@@ -9,7 +9,7 @@ export interface InboxAlertSettings { enabled: boolean; minIntervalMs: number; m
 export type AlertMessage = Pick<BridgeMessage, "id" | "conversationId">;
 export type InboxAlertDecision =
   | { allowed: true; messageIds: string[] }
-  | { allowed: false; reason: "disabled" | "identity" | "settings" | "seen" | "cooldown" | "muted" | "storage"; retryAt?: number };
+  | { allowed: false; reason: "disabled" | "identity" | "settings" | "seen" | "cooldown" | "muted" | "storage"; retryAt?: number; messageIds?: string[] };
 export interface InboxAlertGuard {
   inspect(sessionId: string | null, messages: readonly AlertMessage[], settings?: Partial<InboxAlertSettings>): InboxAlertDecision;
   reserve(sessionId: string | null, messages: readonly AlertMessage[], settings?: Partial<InboxAlertSettings>): InboxAlertDecision;
@@ -158,6 +158,7 @@ export class InboxAlertPolicy implements InboxAlertGuard {
         result = { allowed: true, messageIds: fresh };
       }
       db.exec("COMMIT");
+      if (!reserve && !result.allowed && fresh.length) return { ...result, messageIds:fresh };
       return result;
     } catch { return { allowed: false, reason: "storage" }; }
     finally { db?.close(); }

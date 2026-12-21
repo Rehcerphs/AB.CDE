@@ -7,7 +7,7 @@ import { BridgeClient } from "./client.mjs"
 import { defaultHome, resolveIdentity } from "./identity.mjs"
 import { resolvePipePath } from "./protocol.mjs"
 
-const SERVER_INFO = { name: "ab.cde", version: "0.34.0" }
+const SERVER_INFO = { name: "ab.cde", version: "0.34.2" }
 const TOKEN_FILE_NAME = "token"
 
 function parseArgv(argv) {

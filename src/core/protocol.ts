@@ -270,7 +270,8 @@ export interface AuthArgs {
 }
 
 export interface RequestMap {
-  coreStatus: [Record<string, never>, { version: string; pid: number; uptimeSeconds: number; mode: "daemon" | "embedded" | "embedded_degraded";
+  trayStop: [{ pid: number; instance: string }, { stopped: boolean; reason?: string }];
+  coreStatus: [Record<string, never>, { trayInstance?: string; version: string; pid: number; uptimeSeconds: number; mode: "daemon" | "embedded" | "embedded_degraded";
     reason?: string; connectedClients: number; connectedJobClients: number; runningJobs: number; runningJobsEvidence: "legacy_registry_labels_not_execution" }];
   /** Local authenticated daemon lifecycle wiring; no remote target or configuration mutation. */
   ensureDashboard: [{ force: boolean; port?: number }, import("../cli/dashboard.js").DashboardInfo | null];
@@ -304,7 +305,7 @@ export interface RequestMap {
   /** Slim, frame-bounded pages for peers (AB-404); older brokers refuse it and callers fall back to projectJobs. */
   projectJobSummaries: [{ offset?: number; limit?: number }, import("./project-job-summary.js").ProjectJobSummaryPage];
   coordinatorAvailability: [{ name?: string; unavailable: boolean }, PeerInfo];
-  sessionParticipation: [{ peerId: string; action: "disconnect" | "options"; options?: Partial<import("./session-participation.js").ParticipationOptions> }, import("./session-participation.js").SessionParticipation];
+  sessionParticipation: [{ peerId: string; nativeSessionId?: string; action: "disconnect" | "options"; options?: Partial<import("./session-participation.js").ParticipationOptions> }, import("./session-participation.js").SessionParticipation];
   projectMain: [{ to: string }, PeerInfo];
   handoffSubagents: [import("./job-handoff.js").HandoffArgs, import("./job-handoff.js").HandoffReceipt];
   jobAuthority: [{ job: string }, import("../mcp/jobs.js").Job | null];
@@ -335,6 +336,7 @@ export interface RequestMap {
   claimMail: [{ names: string[] }, { moved: number }];
   ping: [Record<string, never>, { brokerPid: number; protocol: number; brokerVersion?: string; health?: import("./health.js").BrokerHealth }];
   dashboardRead: [{ host: string; request: DashboardReadRequest }, DashboardReadResult];
+  dashboardDirect: [{ to:string; body:string; target:Pick<PeerInfo,"id"|"sessionId"|"agent"|"startedAt"> }, SendResult];
   dashboardPeers: [Record<string, never>, PeerInfo[]];
   networkStatus: [Record<string, never>, NetworkStatus];
   remoteJob: [{ host: string; request: RemoteJobRequest }, RemoteJobSnapshot];

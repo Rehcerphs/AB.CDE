@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { Broker } from "../core/broker.js";
 import { BridgeClient } from "../core/client.js";
@@ -20,7 +21,7 @@ export function daemonIdleExitMs(value = process.env.AGENT_BRIDGE_DAEMON_IDLE_EX
 }
 
 /** Existing broker and services, owned by a demand-start process rather than an MCP session. */
-export async function runBrokerDaemon(home: string, pipe: string, log: Logger): Promise<number> {
+export async function runBrokerDaemon(home: string, pipe: string, log: Logger, trayPort?: number): Promise<number> {
   const token = loadOrCreateToken(home);
   // A broker that is handing over (or exiting idle) still holds the endpoint and refuses with `handover`.
   // Wait, bounded, until it has released it; the exclusive bind below stays the only admission, so two
@@ -77,7 +78,9 @@ export async function runBrokerDaemon(home: string, pipe: string, log: Logger): 
   // Besides pipe clients, pending remote-job work and paired-PC links (checked by the broker), open or recent
   // dashboard HTTP/SSE and phone HTTPS connections keep the daemon serving.
   const idleMs = daemonIdleExitMs();
-  broker.exitWhenIdle(idleMs, stop, () => dashboard?.activity?.active(idleMs) ? "dashboard_client" : mobile?.clientActivity(idleMs) ? "mobile_client" : undefined);
+  if (trayPort) config.dashboardPort = trayPort;
+  if (process.platform === "win32") broker.enableTrayControl(randomUUID(), () => !!dashboardOpening || !!dashboard?.activity?.active(0) || !!mobile?.clientActivity(0), stop);
+  if (!trayPort) broker.exitWhenIdle(idleMs, stop, () => dashboard?.activity?.active(idleMs) ? "dashboard_client" : mobile?.clientActivity(idleMs) ? "mobile_client" : undefined);
   const ensureDashboard = (force: boolean, requestedPort?: number): Promise<DashboardInfo | null> => {
     if (stopping) return Promise.reject(new BridgeError("bad_request", "Daemon is draining."));
     if (!force && !config.dashboard) return Promise.resolve(null);
@@ -96,7 +99,7 @@ export async function runBrokerDaemon(home: string, pipe: string, log: Logger): 
       }
       if (!info) {
         const { DashboardController } = await import("./dashboard.js");
-        dashboard ??= new DashboardController({ home, pipe, port, log, ...(status ? { mobileStatus: status } : {}) });
+        dashboard ??= new DashboardController({ home, pipe, port, log, exactPort: !!trayPort, ...(status ? { mobileStatus: status } : {}) });
         info = await dashboard.ensure();
       }
       return info;
@@ -110,7 +113,11 @@ export async function runBrokerDaemon(home: string, pipe: string, log: Logger): 
       // Every bind loser exits without unlinking or closing the winner's endpoint.
       return 0;
     }
-    if (!stopping && process.env.AGENT_BRIDGE_DAEMON_DASHBOARD === "1") {
+    if (!stopping && trayPort) {
+      const started = await ensureDashboard(true, trayPort);
+      if (!started || started.port !== trayPort || started.pid !== process.pid)
+        throw new Error("Another dashboard is already active.");
+    } else if (!stopping && process.env.AGENT_BRIDGE_DAEMON_DASHBOARD === "1") {
       await ensureDashboard(false).catch(() => log.warn("daemon dashboard unavailable"));
     }
     if (!stopping) await stopped;

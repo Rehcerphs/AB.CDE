@@ -42,7 +42,7 @@ export function peerPayload(identity, pid = process.pid) {
     autoWake: false,
     wakeOnDirect: false,
     wakeAvailable: false,
-    version: "dsh-plugin-0.34.0",
+    version: "dsh-plugin-0.34.2",
   }
   if (identity.title) peer.title = identity.title
   return peer

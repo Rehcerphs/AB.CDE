@@ -21,12 +21,12 @@ it("invokes the Windows App transport directly and rejects shell wrappers with e
   expect(antigravityWakeCommand(launcher, args, "win32", () => contents)).toEqual({ bin: executable, args: ["agentapi", ...args] });
   expect(() => antigravityWakeCommand(launcher, args, "win32", () => contents + "echo extra")).toThrow("Unsupported");
 });
-async function fixture(mode: "notice" | "direct" = "notice", optedIn = true, id = "exact-existing-conversation") {
+async function fixture(mode: "notice" | "direct" = "notice", optedIn = true, id = "exact-existing-conversation", now=Date.now) {
   const receiver = env.node("antigravity-existing", "antigravity"), sender = env.node("wake-sender");
   await receiver.setSessionId(id); await receiver.start(); await sender.start();
   const identity = { agent: "antigravity" as const, nativeSessionId: receiver.currentSessionId! };
   if (optedIn) saveSessionParticipation(env.home, identity, { automaticHandling: true, inboxAlerts: true, wakeMode: mode });
-  const policy = new InboxAlertPolicy(env.home);
+  const policy = new InboxAlertPolicy(env.home,now);
   const alerts = { policy, sessionId: () => inboxAlertSessionKey("antigravity", receiver.currentSessionId), settings: () => ({ enabled: optedIn }) };
   const execute = vi.fn(async (_bin: string, args: string[]) => ({ code: 0, stdout: args[0] === "--help" ? "agentapi send-message" : "accepted" }));
   const cfg = { ...DEFAULT_CONFIG, antigravityWakeBin: join(env.home, "agentapi.exe") };
@@ -53,13 +53,77 @@ it.each(["notice", "direct"] as const)("checks and sends to the exact existing c
   expect(args.join(" ")).not.toContain("private-value");
   expect(args[2]?.includes("peer request")).toBe(mode === "direct");
   expect(waker.status).toBe("transport_accepted"); expect(receiver.unread()).toHaveLength(1);
+  const { deliveryEvents } = await import("../src/core/delivery-events.js");
+  const events = deliveryEvents(env.home, [receiver.unread()[0]!.id]);
+  expect(events.map(e=>e.stage)).toEqual(["delivered","wake_requested","wake_accepted"]);
+  expect(events[1]?.reason).toBe(mode === "direct" ? "agentapi_body" : "agentapi_notice");
+  expect(events.every(e=>e.session === receiver.currentSessionId && e.recipient===receiver.name)).toBe(true);
+  expect(JSON.stringify(events)).not.toContain("private-value");
   await sender.send({ to: receiver.name, body: "arrived during cooldown" }); await until(() => receiver.unread().length === 2);
   await waker.flush(); expect(execute).toHaveBeenCalledTimes(3);
 });
+it.each(['deliver','opt-out','busy','read','stop','switch'])('rechecks fresh mail when cooldown ends without a third message: %s',async action=>{
+  const {receiver,waker,execute,alerts}=await fixture('direct',true,session,()=>Date.now());
+  const first=receiver.unread()[0]!;
+  const next={...first,id:'deferred',body:'waiting for cooldown'};
+  const unread=vi.spyOn(receiver,'unread').mockReturnValue([first,next]);
+  vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']});
+  try {
+    expect(alerts.policy.reserve(alerts.sessionId(),[first],alerts.settings()).allowed).toBe(true);
+    waker.setActivity('idle');
+    await vi.advanceTimersByTimeAsync(299999);
+    expect(execute).not.toHaveBeenCalled();
+    if(action==='opt-out') saveSessionParticipation(env.home,{agent:'antigravity',nativeSessionId:session},{inboxAlerts:false});
+    if(action==='read') unread.mockReturnValue([first]);
+    if(action==='busy') waker.setActivity('busy');
+    if(action==='stop') waker.stop();
+    if(action==='switch') vi.spyOn(receiver,'currentSessionId','get').mockReturnValue('another-chat');
+    await vi.advanceTimersByTimeAsync(600001);
+    const sends=execute.mock.calls.filter(([,args])=>args[0]==='send-message');
+    expect(sends).toHaveLength(action==='deliver'?1:0);
+    if(action==='deliver'){
+      expect(sends[0]![1][2]).toContain(next.body);
+      expect(sends[0]![1][2]).not.toContain('peer request');
+    }
+  } finally {waker.stop();vi.useRealTimers();unread.mockRestore();}
+});
+
+it('keeps mail arriving during a send and excludes the attempted ID after cooldown',async()=>{
+  const {receiver,waker,execute}=await fixture('direct',true,session,()=>Date.now());
+  const first=receiver.unread()[0]!;
+  const next={...first,id:'second',body:'second request'};
+  const unread=vi.spyOn(receiver,'unread').mockReturnValue([first]);
+  const prompts:string[]=[];
+  execute.mockImplementation(async (_bin,args)=>{
+    if(args[0]==='send-message'){
+      prompts.push(args[2]!);
+      if(prompts.length===1){
+        unread.mockReturnValue([first,next]);
+        receiver.emit('message',next);
+      }
+    }
+    return {code:0,stdout:'agentapi send-message'};
+  });
+  vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']});
+  try{
+    waker.setActivity('idle');
+    await vi.advanceTimersByTimeAsync(301499);
+    expect(prompts).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(600001);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(next.body);
+    expect(prompts[1]).not.toContain('peer request');
+  }finally{waker.stop();vi.useRealTimers();unread.mockRestore();}
+});
+
 it("refuses unsupported capability and does not resume or start a new conversation", async () => {
-  const { waker, execute } = await fixture(); execute.mockResolvedValue({ code: 0, stdout: "agy --conversation --print" });
+  const { waker, execute, receiver } = await fixture(); execute.mockResolvedValue({ code: 0, stdout: "agy --conversation --print" });
   waker.setActivity("idle"); await waker.flush(); await waker.flush();
   expect(execute).toHaveBeenCalledTimes(1); expect(waker.status).toBe("unavailable");
+  const { deliveryEvents } = await import("../src/core/delivery-events.js");
+  const events = deliveryEvents(env.home, ["unrelated"]);
+  expect(events).toEqual([]);
+  expect(deliveryEvents(env.home,[receiver.unread()[0]!.id]).at(-1)?.stage).toBe("wake_failed");
 });
 it("retains reservations after an unknown send and honors disconnect without retry", async () => {
   const { waker, execute, receiver } = await fixture();
@@ -197,4 +261,56 @@ it("requires an exact workspace pin for a multi-root conversation", () => {
   expect(selectWorkspace(folders, env.home)).toBeUndefined();
   expect(selectWorkspace(folders, "one")).toBeUndefined();
   expect(selectWorkspace([folders[0]])).toBe(one);
+});
+
+it('finds new AGY mail beyond the 32 oldest reserved unread rows without replaying them',async()=>{
+  let now=Date.now();
+  const {receiver,waker,alerts,execute}=await fixture('direct',true,session,()=>now);
+  const fresh=receiver.unread()[0]!;
+  const previous=Array.from({length:32},(_,i)=>({...fresh,id:'old-'+i,body:'already reserved'}));
+  expect(alerts.policy.reserve(alerts.sessionId(),previous,alerts.settings()).allowed).toBe(true);
+  now+=300001;
+  const unread=vi.spyOn(receiver,'unread').mockReturnValue([...previous,fresh]);
+  try{
+    waker.setActivity('idle');await waker.flush();await waker.flush();
+    const sends=execute.mock.calls.filter(([,args])=>args[0]==='send-message');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]![1][2]).toContain('peer request');
+    expect(sends[0]![1][2]).not.toContain('already reserved');
+  }finally{unread.mockRestore();}
+});
+
+it('reserves at most 32 fresh rows per wake',async()=>{
+  const {receiver,waker,alerts}=await fixture('direct',true,session);
+  const fresh=receiver.unread()[0]!;
+  const mail=Array.from({length:33},(_,i)=>({...fresh,id:'fresh-'+i,body:'short'}));
+  const unread=vi.spyOn(receiver,'unread').mockReturnValue(mail);
+  try{
+    waker.setActivity('idle');await waker.flush();
+    expect(alerts.policy.inspect(alerts.sessionId(),mail,alerts.settings()).messageIds).toEqual(['fresh-32']);
+  }finally{unread.mockRestore();}
+});
+
+it('keeps escaped payloads within the App frame and attributes notice-only rows accurately',async()=>{
+  const {receiver,waker,cfg,alerts}=await fixture('direct',true,session);
+  cfg.antigravityUserWakeSession=session;
+  const fresh=receiver.unread()[0]!;
+  const oversized={...fresh,id:'escaped-mail',body:String.fromCharCode(92).repeat(8120)};
+  const unread=vi.spyOn(receiver,'unread').mockReturnValue([oversized,fresh]);
+  const invoke=vi.fn(async (_args:string[])=>true);
+  const server=serveUserWake(env.home,session,invoke);
+  try{
+    await once(server,'listening');
+    waker.setActivity('idle');await waker.flush();await waker.flush();
+    const sends=invoke.mock.calls.filter(([args])=>args[0]==='send-message');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]![0][3]).toContain('peer request');
+    expect(sends[0]![0][3]).not.toContain('escaped-mail');
+    const {deliveryEvents}=await import('../src/core/delivery-events.js');
+    const events=deliveryEvents(env.home,[oversized.id,fresh.id]);
+    const request=(id:string)=>events.find(e=>e.id===id&&e.stage==='wake_requested');
+    expect(request(oversized.id)?.reason).toBe('app_notice');
+    expect(request(fresh.id)?.reason).toBe('app_body');
+    expect(alerts.policy.claimDelivery(alerts.sessionId(),[oversized.id,fresh.id],alerts.settings())).toEqual([oversized.id]);
+  }finally{unread.mockRestore();server.close();}
 });

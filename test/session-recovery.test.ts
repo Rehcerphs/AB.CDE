@@ -16,6 +16,21 @@ function peer(): PeerInfo {
 }
 
 describe("session reload recovery", () => {
+  it("never infers an Antigravity conversation or its aliases from a shared host", () => {
+    const a: PeerInfo = { ...peer(), agent: "antigravity" };
+    const b = { ...a, pid: 789, id: "second", name: "session-2", sessionId: "chat-two" };
+    const store = new MessageStore(env.db, nullLogger);
+    try {
+      store.rememberSession(a, 1);
+      store.rememberName(a, 1);
+      expect(store.recoverSession({ ...b, sessionId: null })).toBeNull();
+      expect(store.namesFor({ ...b, sessionId: null })).toEqual([]);
+      store.rememberName(b, 2);
+      expect(store.namesFor({ ...a, pid: 900, id: "new" })).toEqual(["session"]);
+      expect(store.namesFor(b)).toEqual(["session-2"]);
+    } finally { store.close(); }
+  });
+
   it("recovers the same CLI process after a broker restart and preserves prior bindings", () => {
     const original = peer();
     let store = new MessageStore(env.db, nullLogger);

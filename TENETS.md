@@ -83,6 +83,40 @@ integration. Keep edits in separate worktrees and return commits for review.
 
 ## Development and verification
 
+The primary dashboard opens Overview at #/home. Keep #/overview as the legacy
+Workspace destination. Direct sends from Messages require /api/send/direct
+and broker dashboardDirect. Verify the selected registration at write time and
+never retry by name. Folder grouping is independent of exact-session membership.
+A failed roster lookup retains the prior snapshot and disables targeting.
+One-time grants use /api/approvals/:id/once and the non-reusable relay origin
+"dashboard once". Do not add that origin to reusable deciders. Run the focused
+test/dashboard-directory.test.ts, test/approval-reuse.test.ts and exported
+inbox browser test for these paths. See docs/dashboard-review/BACKLOG.md
+for the dashboard workflow acceptance checks. For changes to hash routes,
+Overview targets or Classic grouping also run test/dashboard-bookmarks.test.ts
+with the same exported dashboard and AB_INBOX_BROWSER=1. Never resolve a
+missing explicit group to the first available job. For dashboard state or
+routing changes also run test/dashboard-recovery.test.ts with AB_INBOX_BROWSER=1.
+Keep draft text in the dashboard instance, scoped to the registration and
+destination. Never restore a child destination as a session-level send.
+
+For Windows tray changes, follow docs/WINDOWS_TRAY.md and run the required
+TrayChecks fixture against the packaged ZIP. Never kill a PID from a saved
+dashboard record. Keep tray port choices separate from agent profiles.
+
+Before a dashboard rollout, run `node scripts/verify-dashboard.mjs` (see
+`scripts/TOOLS.md`) for the combined isolated checks. Keep native acceptance
+separate from the generated Vitest report.
+
+For delivery or activity changes, keep routing, receiver insertion, transport
+acceptance and replies separate. The optional delivery-events.sqlite stores
+metadata only. Avoid inference from current group membership, display names
+or the marked-read flag. Test with test/communication-view.test.ts,
+test/antigravity-wake.test.ts and test/project-activity.test.ts. Set
+AB_ACTIVITY_BROWSER=1 and AB_SESSION_PICKER_BROWSER=1 with AB_BROWSER_BIN
+for the isolated browser checks. Browser assignments are local to the
+dashboard origin. Do not change a live wake policy to verify the UI.
+
 The Expo web workspace is apps/dashboard (SDK57, React Native Web, NativeWind4).
 Root npm workspaces install its pinned graph. npm run build exports the app and
 packages its static assets beside each MCP/CLI bundle; there is no Expo server
@@ -98,7 +132,12 @@ Optionally set AB_BROWSER_BIN to an installed Chromium test executable.
 Agents and Collaboration identify connected projects by the broker-reported
 project root, falling back to the working directory. Collaboration owns shared
 project groups, native Antigravity discovery, and exact live-session Context
-grants. Development Workspace owns local path references and on-demand Git
+grants. Project access must never change the global Context switch. Require
+the explicit harness, peer ID, native ID and registration start time for each
+grant or revocation. For these changes run test/context-dashboard.test.ts,
+test/extensions-dashboard.test.ts and the exported browser test
+test/project-context-browser.test.ts with AB_INBOX_BROWSER=1.
+Development Workspace owns local path references and on-demand Git
 status/worktree inspection. Keep these reads authenticated, loopback-only,
 bounded, and free of repository writes. Direct messages address an exact peer.
 
@@ -107,12 +146,23 @@ AB.CDE Collaboration label. Keep the skill directory, frontmatter, Codex UI
 metadata, and OpenCode installer path aligned. Skill branding does not change
 MCP server identifiers or bridge message tags.
 
+Delegate startup shares a monotonic turn deadline across root and machine
+admission, metadata preparation and provider retries. Await queue cleanup
+before returning. Preserve the underlying storage refusal and caller
+cancellation. Verify with test/delegate-native-startup.test.ts and
+test/runfeed-readiness.test.ts. test/antigravity-process.test.ts exercises a
+fixture CLI through real stdio and does not demonstrate provider acceptance.
+
 Node 24+ and npm ci install the pinned dependencies. npm run typecheck checks
 TypeScript. Use the repository's Vitest runner for focused affected tests and
 npm run build for generated bundles. Feature commits exclude plugins/*/dist.
 For a three-host release, use scripts/package-hosts.py after building, then
 scripts/verify-hosts.mjs against the unpacked roots and installed roots. Both
 steps are required for that release. See scripts/TOOLS.md for arguments.
+For packaged dashboard or routing changes, also run the optional
+AB_PACKAGE_BROWSER=1 smoke check on the unpacked candidate with AB_BROWSER_BIN.
+Only synthetic peers are used. A provider or App wake requires separate
+evidence from an authorized native session.
 Use isolated AGENT_BRIDGE_HOME and a temporary dashboard port in runtime tests.
 The mixed-release process and handoff readiness tests read released bundles
 from the upstream Git tags `v0.29.14` and `v0.29.12`, respectively. In a fork

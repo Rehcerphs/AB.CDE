@@ -23,6 +23,7 @@ import {
 import type { Logger } from "./logger.js";
 import { launchDaemon, RelaunchBackoff, type DaemonLaunch } from "./daemon-launcher.js";
 import { BridgeError, isQuietMessage, isUnsupportedOperation, type AgentKind, type BridgeMessage, type EventMap, type PeerActivity, type PeerInfo, type RequestMap, type SendArgs, type SendResult, type SiblingPeer, type ModeSendArgs, type ModeSendResult } from "./protocol.js";
+import { recordDelivery } from "./delivery-events.js";
 import { completionMessageId, COMPLETION_DEDUPE_PREFIX } from "./completion.js";
 import { ReadJournal } from "./read-journal.js";
 import { existingMetadataDb, retainMetadataReader } from "./metadata-db.js";
@@ -625,6 +626,10 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
         this.emit("job_control", m);
         return;
       }
+      if (this.opts.dbPath !== ":memory:" && !this.opts.jobAgent && this.opts.agent !== "other") {
+        recordDelivery(dirname(this.opts.dbPath), [{id:m.id,recipient:this.name,agent:this.opts.agent,project:this.currentCwd,
+          session:this.currentSessionId,peer:this.id,stage:"delivered",reason:null,at:Date.now()}]);
+      }
       this.log.debug("message received", { id: m.id, from: m.from.name, hop: m.hop });
       this.emit("message", m);
     } else if (ev === "peer_joined" || ev === "peer_left") {
@@ -716,6 +721,11 @@ export class BridgeNode extends EventEmitter<BridgeNodeEvents> {
   }
 
   /** quiet: not part of a conversation of this agent (no listen window, replies are not awaited), e.g. control messages to a job runner. */
+  // A broker without this operation must reject the request, never fall back to name routing.
+  dashboardDirect(args: RequestMap["dashboardDirect"][0]) {
+    return this.withClient(client => client.request("dashboardDirect", args));
+  }
+
   send(args: SendArgs, opts: { quiet?: boolean } = {}): Promise<SendResult> {
     const request = { ...args, dedupeKey: args.dedupeKey || randomUUID() };
     const messageId = args.messageId ?? (args.dedupeKey?.startsWith(COMPLETION_DEDUPE_PREFIX) && this.opts.jobAgent

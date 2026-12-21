@@ -1,7 +1,7 @@
 {
   "base": "8deb0286773a6b61243caaae237e16227dc2f591",
   "methods": {
-    "src/core/broker.ts:constructor": "3377cb9ab88c7ab69eb6ffbc8d4121b1218d0b3f4b95e47da83b71f2969dcf0e",
+    "src/core/broker.ts:constructor": "0545e613c49c6b39907c1b319cb04470e3b8aede137936842620cbc1650ee590",
     "src/core/broker.ts:listen": "bd39e0afecb5a74d76161f26d5923f2c1e41da8cc490ed1448a9260b850ce4b0",
     "src/core/broker.ts:startServices": "a494d2cfac0d0fa9710ac60d5cf0e029e12f40fa17194c79021225f06a539a24",
     "src/core/broker.ts:abortStartup": "6132967fa78fd39cff064a581f4f49bb9c1c75b644fba78b291708c58733118c",
@@ -11,12 +11,29 @@
     "src/core/node.ts:stop": "b98b5631cf7643be62bce61fac172fc79c0da09db2c7720abf14502736b57359",
     "src/core/node.ts:tryBecomeBroker": "54662336fe5017d38e0ea9cfd79638255e9f2860c3a7aa0cda2a8c5408dfb5a3",
     "src/cli/dashboard.ts:constructor": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "src/cli/dashboard.ts:open": "6eacbb835304e2a5d3c303c54c3c674910cbf4f9a5411b3af62a7747fe2d211b",
+    "src/cli/dashboard.ts:open": "82611d21f20263aeaae26e0d5d1915de0ad396d05dac28e38cd0fa7f9026a077",
     "src/cli/dashboard.ts:ensure": "d19ca8a9485ccc07d588997e3497bc11545e730a264e9a6f59bf1ceb0dfcda49",
     "src/cli/dashboard.ts:close": "534d315c24ff13f59aa4082abf2fb66906e6bee9b979a6348979cbaef89ec7b4"
   },
-  "uiSha256": "0602290078b3a109801b2cf26ff87f0fc4bf7bd8dc27161b575ed7376d79ed9a",
+  "uiSha256": "973ba319ebfb6e064a731a3d26baf1099d57f0da2836e353e8d23cedafb0ddab",
   "updates": {
+    "ab-cde-tray-status": {
+      "base": "ad2dbd54",
+      "changes": [{"method":"src/cli/dashboard.ts:open","previous":"6eacbb835304e2a5d3c303c54c3c674910cbf4f9a5411b3af62a7747fe2d211b","current":"82611d21f20263aeaae26e0d5d1915de0ad396d05dac28e38cd0fa7f9026a077"}, {"method":"src/core/broker.ts:constructor","previous":"2f0ff4f4812a779f58169d7043c019a66df7dda76ddf08c8dc0f222c86ce7672","current":"0545e613c49c6b39907c1b319cb04470e3b8aede137936842620cbc1650ee590"}],
+      "reason": "coreStatus includes the running daemon instance identifier for a guarded local stop. Only an explicit tray port disables reuse of stale ports and fallback. Dashboard and mobile routes are unchanged. The unprepared host has no tray control instance."
+    },
+    "ab-cde-dashboard-exact-routing": {
+      "base": "b5ff6de4",
+      "sourceCommit": "f1fa54b9",
+      "changes": [{
+        "method": "src/core/broker.ts:constructor",
+        "previous": "3377cb9ab88c7ab69eb6ffbc8d4121b1218d0b3f4b95e47da83b71f2969dcf0e",
+        "current": "2f0ff4f4812a779f58169d7043c019a66df7dda76ddf08c8dc0f222c86ce7672"
+      }],
+      "previousUiSha256": "0602290078b3a109801b2cf26ff87f0fc4bf7bd8dc27161b575ed7376d79ed9a",
+      "uiSha256": "973ba319ebfb6e064a731a3d26baf1099d57f0da2836e353e8d23cedafb0ddab",
+      "reason": "The broker handler table validates native participation and dashboardDirect targets. UI changes add registration checks, roster evidence, activity, receipts and one-time approvals. The mobile route block is byte-identical to b5ff6de4. No src/mobile changes or lifecycle pin changes."
+    },
     "ab-cde-participation-and-dashboard": {
       "base": "ae4e2e0c",
       "sourceCommit": "d413f08a",

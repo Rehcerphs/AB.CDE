@@ -202,6 +202,35 @@ describe("web dashboard", () => {
     expect(result.error).toContain("No message was stored");
   });
 
+  it("pins dashboard sends across disconnect and name reuse, with no queued fallback", async () => {
+    const keeper = env.node("claude-keeper", "claude");
+    await keeper.start();
+    const a = env.node("codex-review", "codex");
+    await a.setSessionId("chat-a");
+    await a.start();
+    const state = async () => (await fetch(`${base()}/api/state`, { headers: { cookie } })).json();
+    const { id, agent, sessionId, startedAt } = (await state()).peers.find((p: { name: string }) => p.name === a.name);
+    const target = { id, agent, sessionId, startedAt };
+    const payload = { to: a.name, body: "stale registration", target };
+    const post = (data: unknown, extra: Record<string,string> = {}) => fetch(`${base()}/api/send/direct`, {
+      method: "POST", headers: { ...POST_HEADERS(), ...extra }, body: JSON.stringify(data),
+    });
+    expect((await post(payload, { origin:"https://example.invalid" })).status).toBe(403);
+    expect((await post(payload, { "content-type":"text/plain" })).status).toBe(403);
+    for (const bad of [null, {}, { ...payload, target:null }, { ...payload, target:{ ...target, extra:true } }, { ...payload, to:"*" }]) {
+      expect((await post(bad)).status).toBe(400);
+    }
+    await a.stop();
+    expect((await post(payload)).status).toBe(400);
+    const b = env.node("codex-review", "codex");
+    await b.setSessionId("chat-b");
+    await b.start();
+    expect(b.name).toBe(payload.to);
+    expect((await post(payload)).status).toBe(400);
+    expect(b.unread()).toHaveLength(0);
+    expect((await state()).messages.some((m:{body:string})=>m.body===payload.body)).toBe(false);
+  });
+
   it("concurrent first sends share one sender peer", async () => {
     const peer = env.node("claude-app", "claude");
     await peer.start();

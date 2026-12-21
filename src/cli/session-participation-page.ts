@@ -29,6 +29,7 @@ export function sessionParticipationMarkup(): string {
 <label><input name="inboxAlerts" type="checkbox"> Inbox alerts · notify this session of incoming messages</label>
 <label id="participationWakeLabel" hidden>Antigravity wake mode
 <select id="participationWakeMode" name="wakeMode" disabled><option value="notice">Notice only (default)</option><option value="direct">Deliver bounded new messages</option></select>Changing the wake mode leaves both message options unchanged.</label>
+<p id="participationWakeStatus" role="status" hidden></p>
 <button type="submit">Save options</button></fieldset></form>
 <button id="participationDisconnect" type="button" disabled>Disconnect selected session</button>
 <button id="participationReconnect" type="button" disabled>Request reconnect for selected session</button>
@@ -54,6 +55,24 @@ export function sessionParticipationScript(): string {
   const selector = node('Session'), notice = node('Notice'), form = node('Form');
   const disconnect = node('Disconnect'), reconnect = node('Reconnect'), refresh = node('Refresh');
   const fields = form.querySelector('fieldset');
+  const wakeStatus = node('WakeStatus');
+  function previewWake() {
+    if (!wakeStatus) return;
+    const s = selected();
+    wakeStatus.hidden = !known || s?.agent !== 'antigravity';
+    if (wakeStatus.hidden) return;
+    const enabled = form.elements.namedItem('automaticHandling').checked && form.elements.namedItem('inboxAlerts').checked;
+    const reason = !s.connected ? 'Session offline.' :
+      !enabled ? 'Wake disabled. Enable both Automatic message handling and Inbox alerts.' :
+      savedStatus !== 'found' ? 'Global agentapi executable unavailable.' :
+      !s.appOptIn ? 'App injection is not configured for this chat.' :
+      s.appReceiver && wake.value !== 'direct' ? 'Wake off. Notice only cannot wake this App receiver. Choose Deliver bounded new messages.' :
+      !(s.wakeAvailable && (s.wakeOnDirect || s.autoWake)) ? 'No active wake route reported. Check the App receiver.' :
+      'Direct wake advertised. Delivery unverified.';
+    wakeStatus.textContent = 'Saved mode · ' + (s.wakeMode || 'notice') + ' · ' + (s.version || 'version unknown') +
+      ' · App opt-in ' + (s.appOptIn ? 'on' : 'off') + ' · ' + reason + ' Accept jobs is independent.';
+  }
+  form.addEventListener('change', previewWake);
   const wake = node('WakeMode'), wakeLabel = node('WakeLabel');
   const transportForm = node('TransportForm'), bin = node('Bin'), clear = node('Clear');
   const transportFields = transportForm.querySelector('fieldset'), transportNotice = node('TransportNotice');
@@ -75,6 +94,7 @@ export function sessionParticipationScript(): string {
   let sessions = [], known = false, attempted = false, busy = false;
   const selected = () => sessions[Number(selector.value)] && selector.value !== '' ? sessions[Number(selector.value)] : null;
   function controls() {
+    previewWake();
     const session = selected(), active = known && !busy && session;
     selector.disabled = !known || busy;
     refresh.disabled = busy;
@@ -138,6 +158,7 @@ export function sessionParticipationScript(): string {
     const index = previous ? sessions.findIndex(s => s.peerId === previous.peerId && s.agent === previous.agent &&
       s.nativeSessionId === previous.nativeSessionId && s.connected === previous.connected) : -1;
     selector.value = index < 0 ? '' : String(index); known = true; showSelection();
+    if (value.rosterConfirmed === false) notice.textContent = 'Live session list unavailable. Refresh to retry. Global transport settings are still available.';
   }
   function unknown(message) {
     known = false;
@@ -156,7 +177,7 @@ export function sessionParticipationScript(): string {
   async function act(action) {
     const s = selected();
     if (busy || !known || !s || (action === 'reconnect' ? s.connected : !s.connected)) return;
-    const body = action === 'reconnect' ? { agent: s.agent, nativeSessionId: s.nativeSessionId, action } : { peerId: s.peerId, action };
+    const body = action === 'reconnect' ? { agent: s.agent, nativeSessionId: s.nativeSessionId, action } : { peerId: s.peerId, nativeSessionId: s.nativeSessionId, action };
     if (action === 'options') body.options = Object.fromEntries(keys.map(key => [key, form.elements.namedItem(key).checked === true]));
     if (action === 'options' && s.agent === 'antigravity') {
       if (wake.value !== 'notice' && wake.value !== 'direct') return;
@@ -191,6 +212,7 @@ export function sessionParticipationScript(): string {
       savedPath = bin.value = path || '';
       savedStatus = snapshot.antigravityWake.fileStatus || (path ? 'saved' : 'unset');
       transportState(savedStatus);
+      previewWake();
     } catch { unknown('Transport save outcome unknown.'); }
     finally { busy = false; controls(); }
   }

@@ -121,6 +121,25 @@ async function turn(rc: RunContext, j: Job, requests: PermissionRequest[], args:
 }
 
 describe("identical approval reuse within a job (AB-402)", () => {
+  it("asks again after a one-time dashboard grant for an identical command", async () => {
+    const rc = context([]);
+    rc.jobs!.askParent = vi.fn((j: Job, question: string, timeoutMs: number, request?: PermissionRequest) =>
+      waitForApproval(j, question, timeoutMs, () => {}, nullLogger, home, request));
+    const j = job();
+    vi.spyOn(DELEGATION_TARGETS.claude, "run").mockImplementation(async (_cfg, req) => {
+      for (const decision of ["allow", "deny"] as const) {
+        const pending = req.approve!(command("npm test"));
+        await until(() => listPendingApprovals(home).length === 1);
+        const id = listPendingApprovals(home)[0]!.id;
+        expect(await answerPendingApproval(home, id, { decision, source: "dashboard once" })).toBe("answered");
+        expect((await pending).allow).toBe(decision === "allow");
+      }
+      return { sessionId: "saved", text: "done", isError: false, details: {} };
+    });
+    await runDelegate(rc, "claude", { title: "once", prompt: "task", access: "read" }, j.controller.signal, undefined, true, j);
+    expect(rc.jobs!.askParent).toHaveBeenCalledTimes(2);
+  });
+
   it("reuses an identical grant in the same job, logs it with the original id and asks no second question", async () => {
     const first = allowed();
     const rc = context([first]);

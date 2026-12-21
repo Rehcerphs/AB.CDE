@@ -121,6 +121,9 @@ export function registrationIdentity(peer: PeerInfo): string | null {
     const bound = t3BindingSchema.parse(peer.frontend);
     return JSON.stringify([peer.agent, "t3", bound.scope, bound.threadId, peer.name.replace(/-\d+$/, ""), bound.providerInstanceId]);
   }
+  // Antigravity can multiplex independent conversations under one host process.
+  // Use native session namesFor/rememberName only, never recover a chat from its PID.
+  if (peer.agent === "antigravity") return null;
   if (peer.jobAgent || !Number.isSafeInteger(peer.agentPid) || !peer.agentPid || peer.agentPid <= 0 || !peer.agentStartedAt) return null;
   let cwd = resolve(peer.cwd);
   try { cwd = physicalPath(cwd); } catch { /* A removed working folder still has a stable absolute spelling. */ }

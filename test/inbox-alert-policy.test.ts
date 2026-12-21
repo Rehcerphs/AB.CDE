@@ -39,6 +39,7 @@ describe("durable session inbox alert policy", () => {
     expect(policy.claimDelivery(SESSION_A,["one","one","unknown"],enabled)).toEqual(["one"]);
     expect(new InboxAlertPolicy(home,()=>now).claimDelivery(SESSION_A,["one","two"],enabled)).toEqual(["two"]);
     expect(policy.claimDelivery(SESSION_A,["one","two"],enabled)).toEqual([]);
+    expect(policy.inspect(SESSION_A,[...mail("one"),...mail("three")],enabled)).toMatchObject({reason:"cooldown",messageIds:["three"]});
     expect(policy.reserve(SESSION_A,mail("three"),enabled)).toEqual({allowed:false,reason:"cooldown",retryAt:WINDOW});
   });
   it("delivery claims require consent and identity; mute never strands already reserved mail", () => {

@@ -211,7 +211,7 @@ interface ApprovalRecord extends PendingApproval {
 }
 
 /** source: who answered. "remote supervisor": the supervisor of a remote job on the paired PC (its own source is not sent). */
-export type ApprovalAnswer = { decision: "allow" | "deny"; reason?: string; source?: "dashboard" | "MCP decide" | "remote supervisor" };
+export type ApprovalAnswer = { decision: "allow" | "deny"; reason?: string; source?: "dashboard" | "dashboard once" | "MCP decide" | "remote supervisor" };
 export type ApprovalAnswerResult = "answered" | "expired" | "unavailable";
 
 /**
@@ -236,7 +236,7 @@ export async function publishApproval(home: string, approval: PendingApproval, a
       catch { return reply(400, { error: "request too large" }); }
       const body = JSON.parse(raw) as ApprovalAnswer;
       if (!body || (body.decision !== "allow" && body.decision !== "deny") || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > MAX_APPROVAL_REASON_CHARS))) return reply(400, { error: "invalid answer" });
-      if (body.source !== undefined && body.source !== "dashboard" && body.source !== "MCP decide" && body.source !== "remote supervisor") return reply(400, { error: "invalid source" });
+      if (body.source !== undefined && body.source !== "dashboard" && body.source !== "dashboard once" && body.source !== "MCP decide" && body.source !== "remote supervisor") return reply(400, { error: "invalid source" });
       const accepted = Date.now() < approval.deadline && await answer(`${body.decision}${body.reason ? `: ${body.reason}` : ""}`, body.source ?? "dashboard");
       await appendContextEvent(home,{kind:"approval",agent:approval.agent,job:approval.job,payload:{event:"answered",approval:approval.id,...body,accepted}});
       reply(accepted ? 200 : 409, { outcome: accepted ? "answered" : "expired" });

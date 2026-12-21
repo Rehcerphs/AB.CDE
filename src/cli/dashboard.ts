@@ -9,7 +9,7 @@ import { protect } from "../network/pairing.js";
 import type { MobileDesktopAdmin } from "../mobile/desktop.js";
 import { safeMobileStatus } from "./ui-page.js";
 
-export interface DashboardHostOptions { home: string; pipe: string; port: number; log: Logger; mobileAdmin?: MobileDesktopAdmin; mobileStatus?: () => string;
+export interface DashboardHostOptions { exactPort?: boolean; home: string; pipe: string; port: number; log: Logger; mobileAdmin?: MobileDesktopAdmin; mobileStatus?: () => string;
   brokerDaemon?: UiOptions["brokerDaemon"]; embeddedCompatibility?: boolean }
 /** Used only by the explicit activation coordinator. */
 export function createConfiguredMobileDashboard(options: DashboardHostOptions): DashboardController { return new DashboardController(options); }
@@ -111,10 +111,10 @@ export class DashboardController {
     if (running) return running;
     const preferred = readDashboardInfo(this.opts.home)?.port || this.opts.port;
     try {
-      this.hosted = await hostDashboard(this.opts);
+      this.hosted = await hostDashboard({ ...this.opts, preferSavedPort: !this.opts.exactPort });
       return this.hosted.info;
     } catch (err) {
-      if (this.opts.mobileAdmin) throw err;
+      if (this.opts.mobileAdmin || this.opts.exactPort) throw err;
       if (!["EADDRINUSE", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
       // The successful host may still be publishing dashboard.json after binding its listener.
       for (let attempt = 0; (err as NodeJS.ErrnoException).code === "EADDRINUSE" && attempt < 10; attempt++) {

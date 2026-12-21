@@ -8,7 +8,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-vis
 .bridge-frame { width:100%; height:calc(100vh - 205px); min-height:620px; border:1px solid #3a3a3a; border-radius:12px; background:#171717; }
 @media(max-width:767px){.bridge-frame{height:calc(100vh - 230px);}}
 
-.bridge-header{display:grid!important;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px}
+.bridge-header{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
 @media(max-width:900px){.bridge-header{grid-template-columns:minmax(0,1fr)}.bridge-header>a{justify-self:start}.bridge-header>div{min-width:0}}
 
 .bridge-navigation,.bridge-subnavigation { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; min-width:0; }
@@ -21,3 +21,46 @@ select:focus-visible,textarea:focus-visible,[role=tab]:focus-visible { outline:2
 @media (pointer:coarse),(max-width:767px) {
   #root :is(button,[role=button],select) { min-height:44px; }
 }
+
+.quick-links,.work-grid,.bridge-navigation {font:14px/1.5 system-ui,sans-serif;color:#f5f5f5}
+.quick-links {display:flex;flex-wrap:wrap;align-items:center;gap:.25rem}
+.quick-links a,.work-grid a {color:#d4d4d4;text-decoration:none;padding:.65rem}
+.quick-links a:hover,.work-grid a:hover {text-decoration:underline}
+.quick-links .waiting-link {background:#332612;color:#ffd687;border:1px solid #664c25;border-radius:9px}
+.bridge-navigation {padding:.65rem 1rem;background:#101010;border:1px solid #303030;border-radius:12px;margin-bottom:1rem}
+.bridge-navigation a {flex-direction:column;text-align:center;justify-content:center;flex:1 1 auto}
+.bridge-navigation small,.work-grid small {display:block;color:#bcbcbc;font-size:13px}
+.work-grid {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:18px;align-items:start}
+.work-grid.queue-only {grid-template-columns:minmax(0,1fr)}
+.work-grid section {border:1px solid #373737;border-radius:14px;overflow:hidden;background:#151515;overflow-wrap:anywhere}
+.work-grid h2,.work-grid p,.work-row {margin:0;padding:1rem}
+.work-grid h2 {font-size:16px;font-weight:600;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.work-grid h2 a {font-size:14px;color:#9bc9ff;padding:0}
+.work-grid .attention h2 {background:#282018}
+.work-row {border-top:1px solid #353535}
+.work-row summary {cursor:pointer;min-height:44px}
+.work-row pre {white-space:pre-wrap;overflow-wrap:anywhere}
+.work-row button,.work-row textarea {border:1px solid #666;background:#232323;color:#eee;padding:.65rem;border-radius:8px;margin:.4rem .4rem .4rem 0;min-height:44px}
+.work-row textarea {box-sizing:border-box;width:100%}
+.work-row button:disabled {opacity:.5}
+summary:focus-visible,select:focus-visible,textarea:focus-visible {outline:2px solid white;outline-offset:2px}
+@media(max-width:760px){.work-grid {grid-template-columns:minmax(0,1fr)}.quick-links a{padding:.5rem}.bridge-navigation{gap:.15rem;padding:.4rem}.bridge-navigation a{flex-direction:column;font-size:12px;padding:.35rem}}
+
+.session-settings {font:14px/1.5 system-ui,sans-serif;color:#eee;overflow-wrap:anywhere}
+.session-settings summary {cursor:pointer;padding:.65rem 0}
+.session-settings p {margin:.6rem 0;color:#ccc}
+.session-settings fieldset {border:0;min-width:0;padding:0}
+.session-settings label {display:flex;align-items:center;gap:.55rem;min-height:44px;flex-wrap:wrap}
+.session-settings button,.session-settings select {background:#252525;border:1px solid #666;color:#fff;border-radius:8px;min-height:44px;padding:8px;margin:.3rem 0;max-width:100%}
+.session-settings button:disabled {opacity:.55}
+.session-settings a {color:#9bc9ff}
+
+.delivery-record {font:13px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;margin-top:.5rem}
+.delivery-record summary {cursor:pointer;padding:.5rem 0}
+.delivery-record li {margin:.5rem 0}
+.delivery-record p {max-width:54ch}
+
+.work-grid a.work-row {display:block;color:inherit;text-decoration:none;overflow-wrap:anywhere}
+.work-grid a.work-row:hover,.work-grid a.work-row:focus-visible {text-decoration:underline}
+.object-path {padding:1rem;color:var(--bridge-muted,#ccc);overflow-wrap:anywhere}
+.object-path a {color:var(--bridge-action,#93c5fd)}

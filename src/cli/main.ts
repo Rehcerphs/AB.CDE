@@ -50,8 +50,23 @@ async function main(argv: string[]): Promise<number> {
       finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); }
       return 0;
     }
+    case "tray-open": {
+      const info = await (await import("./dashboard.js")).findRunningDashboard(home);
+      if (!info) throw Error("Dashboard unavailable");
+      openBrowser(info.url);
+      return 0;
+    }
+    case "tray-server": {
+      const port = Number(rest[0]);
+      if (process.platform !== "win32" || rest.length !== 1 || !Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid tray port");
+      delete process.env.AGENT_BRIDGE_DAEMON_CONFIG;
+      return (await import("./broker-daemon.js")).runBrokerDaemon(home, pipe, log, port);
+    }
+    case "tray-status":
+    case "tray-stop":
     case "core": {
-      if (rest.length !== 1 || rest[0] !== "status") throw new Error("Usage: agent-bridge core status. Safe restart/stop awaits the lifecycle prerequisite review.");
+      if (command === "core" ? rest.length !== 1 || rest[0] !== "status" : rest.length !== (command === "tray-stop" ? 2 : 0))
+        throw new Error("Usage: agent-bridge core status");
       let client: BridgeClient;
       try { client = await BridgeClient.connect(pipe, log, undefined, { readOnlyDirectory: true }); }
       catch (error) {
@@ -62,7 +77,15 @@ async function main(argv: string[]): Promise<number> {
         let token: string;
         try { token = readFileSync(tokenPath(home), "utf8").trim(); if (!token) throw new Error(); }
         catch { throw new Error("Core status authentication material is unavailable; no material was created."); }
-        await client.request("auth", { protocol: PROTOCOL_VERSION, token }); out(JSON.stringify(await client.request("coreStatus", {})));
+        await client.request("auth", { protocol: PROTOCOL_VERSION, token });
+        if (command === "tray-status") {
+          const status = await client.request("coreStatus", {});
+          const running = (await import("./dashboard.js")).readDashboardInfo(home);
+          out(JSON.stringify({ ...status, port: running?.pid === status.pid ? running.port : null }));
+          return 0;
+        }
+        out(JSON.stringify(command === "core" ? await client.request("coreStatus", {}) :
+          await client.request("trayStop", {pid: Number(rest[0]), instance: rest[1]! })));
       }
       finally { client.close(); }
       return 0;

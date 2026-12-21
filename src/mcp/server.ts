@@ -1867,7 +1867,7 @@ export function registerTools(mcp: McpServer, ctx: ServerContext, targets: Codin
         .min(10)
         .max(MAX_JOB_TIMEOUT_SEC)
         .optional()
-        .describe(`Default ${DEFAULT_DELEGATE_TIMEOUT_SEC} with wait=true, none (${MAX_JOB_TIMEOUT_SEC}) for background spawn`),
+        .describe(`Turn budget includes admission and provider retries. Default ${DEFAULT_DELEGATE_TIMEOUT_SEC} with wait=true, ${MAX_JOB_TIMEOUT_SEC} for background spawn`),
       access: z
         .enum(ACCESS_LEVELS as [Access, ...Access[]])
         .optional()

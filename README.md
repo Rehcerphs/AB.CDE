@@ -6,11 +6,13 @@
 
 AB.CDE gives you one local dashboard to find coding agents by project, exchange messages, and follow delegated work. It is a development fork of [Agent Bridge by rennerdo30](https://github.com/rennerdo30/agent-bridge), which provides the broker, local and paired-PC messaging, guarded delegation, and searchable history.
 
+The original project was archived on December 9, 2026. This fork continues development independently. AB.CDE 0.34.2 includes the [Windows tray](docs/WINDOWS_TRAY.md) for dashboard access, server controls and local updates.
+
 [Read the original Agent Bridge README](README.agent-bridge.md)
 
 ## The dashboard
 
-The screenshots show AB.CDE running with sample sessions, messages, and tasks.
+These screenshots show an earlier dashboard with sample data. The instructions use the current navigation.
 
 ### Find a chat
 
@@ -20,22 +22,22 @@ Choose a harness and active project on **Agents**, then open the exact chat you 
 
 ### Send a message
 
-**Communication** keeps drafts by recipient so you can switch between chats without losing your place. A send receipt shows that Bridge stored the message. For older messages, the timestamp includes the date. Choose **Inbox** and select a session to see incoming messages without marking them read.
+**Bridge** keeps drafts by recipient so you can switch between chats without losing your place. A send receipt shows that Bridge stored the message. For older messages, the timestamp includes the date. Choose **Inbox** and select a session to see incoming messages without marking them read.
 
 ![Communication page showing a conversation, recipient selector, and message draft](docs/images/abcde/communication.jpg)
 
 ### Follow a run
 
-**Tasks** shows recorded runs, their status and owner, and older history. Open a run to see its details or message a local owner. **Collaboration** links project folders and controls read-only context sharing for selected sessions. **Workspace** shows file and folder references, Git changes and worktrees.
+**Development** shows recorded runs, their status and owner, and older history. Open a run to see its details or message a local owner. **Collaboration** links project folders and controls read-only context sharing for selected sessions. **Workspace** shows file and folder references, Git changes and worktrees.
 
 ![Tasks page showing a running review, its owner, and completed runs](docs/images/abcde/tasks.jpg)
 
 ## Try it locally
 
-Use **Node.js 24 or newer** and clone the dashboard review branch, which contains the Expo app and preview script.
+Use **Node.js 24 or newer** and npm.
 
 ```sh
-git clone --branch review/07-abcde-0.34.0 --single-branch https://github.com/Rehcerphs/AB.CDE.git
+git clone https://github.com/Rehcerphs/AB.CDE.git
 cd AB.CDE
 npm ci
 npm run build:dashboard
@@ -54,7 +56,7 @@ Open the local URL printed by the preview. It uses sample peers and its own temp
    node plugins/codex/dist/cli.mjs ui --port=4778
    ```
 
-3. Point the host's AB.CDE plugin at the same `AGENT_BRIDGE_HOME`. Reloading or opening a new chat may be required for the host to pick up its MCP configuration. DeepSeek Harness has its own profile-based setup in checkouts that include `plugins/dsh`.
+3. Point the host's AB.CDE plugin at the same `AGENT_BRIDGE_HOME`. Reloading or opening a new chat may be required for the host to pick up its MCP configuration. DeepSeek Harness has its own profile-based setup in [plugins/dsh](plugins/dsh/README.md).
 4. Open a chat in the project, check its AB.CDE connection, then select the harness and project in **Agents**.
 
 For the original release's installation steps, host support matrix, and security guidance, see the [original README](README.agent-bridge.md) and [upstream documentation](https://agent-bridge.renner.dev/overview/).

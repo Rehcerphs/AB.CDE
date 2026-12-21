@@ -1,3 +1,4 @@
+import { recordDelivery } from "./delivery-events.js";
 import { HistoryBackground } from "./history-background.js";
 import { NativeChildren, isNativeChildAddress } from "./native-children.js";
 import { HealthMonitor } from "./health.js";
@@ -480,7 +481,30 @@ export class Broker {
   private networkChange: Promise<unknown> = Promise.resolve();
   private networkAuthorityDeferred = false;
   private startupAuthorityRevoked = false;
-  private readonly handlers: { [O in Exclude<Op, "modeSend">]: Handler<O> };
+  private tray?: { instance: string; busy: () => boolean; stop: () => void };
+  enableTrayControl(instance: string, busy: () => boolean, stop: () => void): void {
+    this.tray = { instance, busy, stop };
+  }
+
+  private trayStop(conn: Conn, args: RequestMap["trayStop"][0]): RequestMap["trayStop"][1] {
+    const tray = this.tray;
+    if (!conn.authed || conn.peer || conn.transport !== "pipe" || !tray || this.hosting.mode !== "daemon" ||
+        args?.pid !== process.pid || args.instance !== tray.instance) {
+      throw new BridgeError("unauthorized", "No matching local server instance.");
+    }
+    if (this.closing || this.draining || this.activeRequests !== 1 ||
+        [...this.conns].some(c => c !== conn && c.peer?.pid !== process.pid))
+      return { stopped: false, reason: "Close connected agents or wait for active requests to finish." };
+    if (this.remoteJobs?.busy || this.network?.activeLinks || this.storedJobs().some(j => j.status === "running"))
+      return { stopped: false, reason: "A job or paired PC is active." };
+    if (tray.busy()) return { stopped: false, reason: "Close open dashboard tabs and phone connections first." };
+    // Refuse new requests before yielding control. The normal shutdown path drains this reply.
+    this.draining = true;
+    tray.stop();
+    return { stopped: true };
+  }
+
+  private readonly handlers: { [O in Exclude<Op, "modeSend" | "trayStop">]: Handler<O> };
   private jobsSnapshot: { active: JsonSnapshot; archive: string; records: Record<string, unknown>[] } | null = null;
   private jobsForDispatch: Record<string, unknown>[] | null = null;
   private readonly recoveredJobs = new Map<string, Record<string, unknown>>();
@@ -499,7 +523,7 @@ export class Broker {
     this.groups = new ProjectGroups(jobsPath ? dirname(jobsPath) : undefined, (p) => this.t3Lineages.isChild(p), (p) => this.t3Pending(p));
     this.nativeChildren = new NativeChildren(this.store);
     this.handlers = {
-      coreStatus: () => ({ version: APP_VERSION, pid: process.pid, uptimeSeconds: Math.floor(process.uptime()), ...this.hosting,
+      coreStatus: () => ({ ...(this.tray && { trayInstance: this.tray.instance }), version: APP_VERSION, pid: process.pid, uptimeSeconds: Math.floor(process.uptime()), ...this.hosting,
         connectedClients: [...this.conns].filter(c => c.authed).length, connectedJobClients: [...this.conns].filter(c => c.authed && c.peer?.jobAgent).length,
         runningJobs: this.storedJobs().filter(job => job.status === "running").length, runningJobsEvidence: "legacy_registry_labels_not_execution" }),
       ensureDashboard: (c, a) => {
@@ -568,11 +592,13 @@ export class Broker {
         return pageProjectJobSummaries(await this.projectJobRecords(c), args);
       },
       sessionParticipation: (c, a) => {
-        const args = z.object({ peerId: z.string().min(1), action: z.enum(["disconnect", "options"]),
+        const args = z.object({ peerId: z.string().min(1), nativeSessionId: z.string().min(1).max(256).optional(), action: z.enum(["disconnect", "options"]),
           options: z.object({ acceptingJobs: z.boolean().optional(), automaticHandling: z.boolean().optional(), inboxAlerts: z.boolean().optional(), wakeMode: z.enum(["notice", "direct"]).optional() }).strict().optional() }).strict().parse(a);
         const target = [...this.conns].find(conn => conn.peer?.id === args.peerId);
         const peer = target?.peer;
         if (!target || !peer?.sessionId || peer.jobAgent || peer.subagent || peer.agent === "other") throw new BridgeError("bad_request", "An exact live native session is required.");
+        if ((!c.peer || args.nativeSessionId !== undefined) && args.nativeSessionId !== peer.sessionId)
+          throw new BridgeError("bad_request", "Session changed. Refresh before changing participation.");
         if (c.peer && c.peer.id !== peer.id) throw new BridgeError("unauthorized", "A session may change only its own participation.");
         const home = this.networking?.home ?? (this.jobsPath ? dirname(this.jobsPath) : null);
         if (!home) throw new BridgeError("bad_request", "Participation store unavailable.");
@@ -771,6 +797,20 @@ export class Broker {
       },
       peers: () => this.livePeers(),
       brokerLoad: () => ({ connectedJobs: [...this.conns].filter((conn) => conn.peer?.jobAgent).length, testedJobs: BROKER_TESTED_JOB_LOAD }),
+      dashboardDirect: (conn, { to, body, target }) => {
+        const sender = this.requirePeer(conn);
+        const selected = this.connByName(to);
+        const verify = () => {
+          const peer = selected?.peer;
+          if (!target || !selected || !peer || !this.queueReady(selected, peer) || sender.jobAgent || peer.jobAgent || peer.agent === "other" ||
+              peer.name !== to || this.connByName(to) !== selected || peer.id !== target.id ||
+              peer.sessionId !== target.sessionId || peer.agent !== target.agent || peer.startedAt !== target.startedAt) {
+            throw new BridgeError("bad_request", "Selected session changed. Refresh and select it again.");
+          }
+        };
+        verify();
+        return this.routeSend(conn, sender, { to, body }, verify);
+      },
       dashboardPeers: () => this.dashboardPeers().concat(this.network?.peers() ?? []),
       dashboardRead: (_, a) => this.remoteDashboard?.request(a.host, a.request) ?? dashboardError("remote_offline", "Networking is unavailable."),
       siblings: (c) => this.siblingPeers(c),
@@ -1246,7 +1286,7 @@ export class Broker {
     this.historyBackground?.pressure(this.historyPendingRequests > 0);
     this.store.backupPressure(this.historyPendingRequests > 0);
     // Keep the released constructor/control-flow pin unchanged.
-    const handler = (frame.op === "modeSend" ? this.onModeSend.bind(this) : this.handlers[frame.op]) as Handler<Op> | undefined;
+    const handler = (frame.op === "modeSend" ? this.onModeSend.bind(this) : frame.op === "trayStop" ? this.trayStop.bind(this) : this.handlers[frame.op]) as Handler<Op> | undefined;
     try {
       if (!handler) throw new BridgeError("bad_request", `unknown op: ${String(frame.op)}`);
       // Start one handler per event-loop turn so bursts cannot starve fresh hook connections.
@@ -1348,6 +1388,13 @@ export class Broker {
   }
 
   private broadcastEvent<E extends EventName>(ev: E, data: EventMap[E], except: Conn): void {
+    if ((ev === "peer_joined" || ev === "peer_left") && this.store.file !== ":memory:") {
+      const p=data as PeerInfo;
+      if (!p.host && p.cwd && !p.jobAgent && p.agent!=="other") {
+        recordDelivery(dirname(this.store.file), [{id:p.id,peer:p.id,recipient:p.name,agent:p.agent,session:p.sessionId,
+          project:p.cwd,stage:ev==="peer_joined"?"connected":"disconnected",reason:null,at:Date.now()}]);
+      }
+    }
     for (const c of this.conns) if (c !== except && c.peer) this.emit(c, ev, data);
   }
 
@@ -2839,7 +2886,7 @@ export class Broker {
     return { name, supervisor: this.jobRecipient(job) || peer?.jobParent || "the project's main session" };
   }
 
-  private async routeSend(conn: Conn, sender: PeerInfo, args: RequestMap["send"][0]): Promise<RequestMap["send"][1]> {
+  private async routeSend(conn: Conn, sender: PeerInfo, args: RequestMap["send"][0], verifyDirect?: () => void): Promise<RequestMap["send"][1]> {
     if (isNativeChildAddress(args.to)) return this.routeNativeSend(conn, args);
     const body = typeof args.body === "string" ? args.body : "";
     if (!body.trim()) throw new BridgeError("bad_request", "message body is empty");
@@ -2955,7 +3002,11 @@ export class Broker {
     let { live, queued, skipped } = this.resolveTargets(to, sender);
     const unreadBeforeSend = conversationId.startsWith(CONTROL_CONVERSATION_PREFIX) || isQuietMessage({ conversationId }) ? [] :
       this.store.replyConflicts(sender.name, [...live.map((c) => c.peer!.name), ...queued], conversationId);
+    if (verifyDirect && (live.length !== 1 || live[0] !== this.connByName(to) || queued.length || remoteTargets.length || to !== args.to)) {
+      throw new BridgeError("bad_request", "A single connected session is required.");
+    }
     const checkReply = () => {
+      verifyDirect?.();
       if (!anchor) return;
       const newer = this.store.replyConflicts(sender.name, [...live.map((c) => c.peer!.name), ...queued], conversationId, anchor);
       if (newer.length) throw new BridgeError("bad_request", `Stale reply refused: ${newer.length} newer unread message(s). Read inbox before replying.`, { messageIds: newer.map((m) => m.id) });
@@ -3008,6 +3059,10 @@ export class Broker {
       await this.store.retryWrite(() => this.store.insertBatch(messages, checkReply));
     }
     if (inserted) live.forEach((c, i) => this.emit(c, "message", messages[i]!));
+    if (inserted && queued.length && this.store.file !== ":memory:") {
+      recordDelivery(dirname(this.store.file), queued.map(recipient=>({id,recipient,agent:null,
+        session:null,peer:null,stage:"queued",reason:null,at:Date.now()})));
+    }
 
     this.log.info("message routed", {
       id,

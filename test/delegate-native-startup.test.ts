@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../src/core/config.js";
 import { DelegateError, type DelegateRequest, type DelegateResult } from "../src/core/delegate.js";
 import { nullLogger } from "../src/core/logger.js";
+import * as stores from '../src/core/json-store.js';
+import { RootConcurrency } from '../src/core/root-concurrency.js';
+import type { Job } from '../src/mcp/jobs.js';
 import { ResourceSlots } from "../src/core/resource-slots.js";
 import { STARTUP_CAPACITY, STARTUP_RESOURCE } from "../src/core/startup-admission.js";
 import { runDelegate, type RunContext } from "../src/mcp/delegate-run.js";
@@ -182,4 +185,86 @@ it("preserves a native getter-only cancellation while releasing preparation reso
   expect(native).not.toHaveBeenCalled();
   expect(startupSlots()).toEqual([]);
   expect(leases()).toEqual([]);
+});
+
+function agyFixture(timeout_sec:number,controller:AbortController,job?:Job){
+  controllers.push(controller);
+  const context: RunContext={agent:'codex',cfg:{...DEFAULT_CONFIG},home,log:nullLogger,
+    me:()=>'fixture-owner',cwd:()=>home};
+  const result=runDelegate(context,'antigravity',{title:'Deadline check',prompt:'fixture',access:'read',timeout_sec},
+    controller.signal,undefined,false,job);
+  void result.catch(()=>{}); runs.push(result);
+  return result;
+}
+
+it('bounds a blocked root ticket and preserves the other slot holder',async()=>{
+  const rootSession='root-fixture';
+  const root=new RootConcurrency(home,rootSession);
+  const held={id:'existing',pid:process.pid};
+  const native=vi.spyOn(DELEGATION_TARGETS.antigravity,'run').mockRejectedValue(new Error('unexpected launch'));
+  try{
+    root.setLimit(1);expect(root.acquire(held)).toBe(true);
+    const controller=new AbortController();
+    const safety=setTimeout(()=>controller.abort(new Error('root deadline missed')),1800);
+    try{
+      await expect(agyFixture(0.35,controller,{rootSession,name:'fixture-job'} as Job))
+        .rejects.toMatchObject({kind:'timeout',message:expect.stringContaining('root admission')});
+    }finally{clearTimeout(safety);}
+    expect(slots.list().filter(row=>row.resource.startsWith('root-'))).toHaveLength(1);
+    expect(native).not.toHaveBeenCalled();
+    expect(preparation.calls).toBe(0);
+  }finally{root.release(held);root.close();}
+});
+
+it('charges preparation time to the Antigravity turn and releases startup after success',async()=>{
+  preparation.wait=new Promise(resolve=>setTimeout(resolve,350));
+  const native=vi.spyOn(DELEGATION_TARGETS.antigravity,'run').mockImplementation(async(_cfg,req)=>{
+    req.onSession?.('fixture-agy');return completed('fixture-agy');
+  });
+  await agyFixture(10,new AbortController());
+  expect(native.mock.calls[0]![1].timeoutSec).toBeLessThan(9.8);
+  expect(startupSlots()).toHaveLength(0);
+  expect(leases()).toHaveLength(0);
+});
+
+it('expires a machine startup queue ticket without releasing other owners or starting AGY',async()=>{
+  const owners=Array.from({length:STARTUP_CAPACITY},(_,index)=>({id:'held-'+index,pid:process.pid}));
+  const native=vi.spyOn(DELEGATION_TARGETS.antigravity,'run').mockRejectedValue(new Error('unexpected launch'));
+  const controller=new AbortController();
+  const safety=setTimeout(()=>controller.abort(),3500);
+  try{
+    for(const owner of owners)expect(slots.tryAcquire(STARTUP_RESOURCE,STARTUP_CAPACITY,owner)).toBe(true);
+    const turn=agyFixture(1,controller);
+    await until(()=>startupSlots().length===STARTUP_CAPACITY+1);
+    await expect(turn).rejects.toMatchObject({kind:'timeout',message:expect.stringContaining('machine startup admission')});
+    expect(native).not.toHaveBeenCalled();
+    expect(startupSlots().filter(s=>s.held)).toHaveLength(STARTUP_CAPACITY);
+    expect(startupSlots().filter(s=>!s.held)).toHaveLength(0);
+    expect(leases()).toHaveLength(0);
+  }finally{
+    clearTimeout(safety);
+    for(const owner of owners)slots.release(owner);
+  }
+});
+
+it.each(['timeout','cancel'])('releases the root after blocked AGY metadata admission on %s',async mode=>{
+  const job={rootSession:'fixture-root',name:'antigravity-ask-fixture',startedAt:Date.now(),args:{}} as Job;
+  const refusal=Object.assign(new Error('Fixture storage reader still active'),{code:'STORE_UPGRADE_DEFERRED'});
+  const write=vi.spyOn(stores,'writeJsonStore').mockImplementation(()=>{throw refusal;});
+  const native=vi.spyOn(DELEGATION_TARGETS.antigravity,'run').mockRejectedValue(new Error('unexpected launch'));
+  const controller=new AbortController();
+  const turn=agyFixture(mode==='timeout'?1:10,controller,job);
+  await until(()=>write.mock.calls.length>0);
+  expect(slots.list().some(row=>row.resource.startsWith('root-')&&row.held)).toBe(true);
+  if(mode==='cancel'){
+    const reason=new DOMException('cancelled by fixture','AbortError');
+    controller.abort(reason);
+    await expect(turn).rejects.toBe(reason);
+  }else{
+    await expect(turn).rejects.toMatchObject({code:'RUN_METADATA_TIMEOUT',cause:refusal});
+  }
+  expect(native).not.toHaveBeenCalled();
+  expect(slots.list()).toHaveLength(0);
+  expect(leases()).toHaveLength(0);
+  expect(logs()).toHaveLength(0);
 });

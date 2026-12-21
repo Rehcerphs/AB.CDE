@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
 const repository = resolve(import.meta.dirname, "..");
 const selector = join(repository, "scripts/select-shard-inventory.mjs");
-const vitestVersion = JSON.parse(readFileSync(join(repository, "package.json"), "utf8")).devDependencies.vitest;
+const vitestVersion = createRequire(import.meta.url)("vitest/package.json").version;
 const pids: number[] = [];
 let revision: string;
 let fixtures: string;

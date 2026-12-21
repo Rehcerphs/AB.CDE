@@ -69,7 +69,7 @@ test('lazy snapshot, explicit selection and save keep all options independent an
   h.inputs.inboxAlerts!.checked = true;
   expect(h.calls).toHaveLength(1);
   await h.fire(h.form, 'submit');
-  expect(h.calls[1]!.body).toEqual({ peerId: 'peer:b', action: 'options', options: { acceptingJobs: true, automaticHandling: false, inboxAlerts: true } });
+  expect(h.calls[1]!.body).toEqual({ peerId: 'peer:b', nativeSessionId: 'native:b', action: 'options', options: { acceptingJobs: true, automaticHandling: false, inboxAlerts: true } });
   expect(h.calls[2]!.options.method).toBe('GET');
   expect(h.snapshot().sessions[0].acceptingJobs).toBe(false);
   expect(h.selector.value).toBe('1');
@@ -81,7 +81,7 @@ test('lazy snapshot, explicit selection and save keep all options independent an
 test('disconnect targets only the selected peer; offline reconnect requires host action and never claims live', async () => {
   const h = harness(); await h.open(); await h.select('0');
   await h.fire(h.disconnect, 'click');
-  expect(h.calls[1]!.body).toEqual({ peerId: 'peer:a', action: 'disconnect' });
+  expect(h.calls[1]!.body).toEqual({ peerId: 'peer:a', nativeSessionId: 'native:a', action: 'disconnect' });
   expect(h.snapshot().sessions[1].connected).toBe(true);
   await h.select('2'); expect(h.fieldset.disabled).toBe(true); expect(h.reconnect.disabled).toBe(false);
   await h.fire(h.reconnect, 'click');
@@ -146,7 +146,7 @@ test('Antigravity wake mode defaults to notice, saves explicitly, and is exclude
   await h.select('1'); expect(h.wake.value).toBe('notice'); expect(h.wake.disabled).toBe(false);
   h.wake.value = 'direct'; expect(h.calls).toHaveLength(1);
   await h.fire(h.form, 'submit');
-  expect(h.calls[1]!.body).toEqual({ peerId: 'peer:b', action: 'options', options: { ...flags, wakeMode: 'direct' } });
+  expect(h.calls[1]!.body).toEqual({ peerId: 'peer:b', nativeSessionId: 'native:b', action: 'options', options: { ...flags, wakeMode: 'direct' } });
   await h.select('1'); expect(h.wake.value).toBe('direct');
   await h.select('0'); expect(h.wakeLabel.hidden).toBe(true); expect(h.wake.disabled).toBe(true);
   h.wake.value = 'direct'; await h.fire(h.form, 'submit');

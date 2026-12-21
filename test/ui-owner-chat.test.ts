@@ -26,6 +26,14 @@ beforeEach(async () => {
 afterEach(async () => { for (const manager of managers.splice(0)) manager.cancelAll(); await ui.close(); await env.cleanup(); });
 
 describe("authenticated local owner chat", () => {
+  it("rejects a stale owner target before any transport", async () => {
+    const peer = env.node("owner-session", "codex"); await peer.start();
+    const registration = { id:"previous", sessionId:CODEX_SESSION, agent:"codex", startedAt:1 };
+    expect((await post(peer.name,{ body:"hello", registration })).status).toBe(409);
+    expect((await post(peer.name,{ body:"hello", registration:{} })).status).toBe(400);
+    expect(queue).not.toHaveBeenCalled();
+    expect(peer.unread()).toHaveLength(0);
+  });
   it("routes a delegated job child's parent note through its actual local job owner", async () => {
     const owner = env.node("claude-owner", "claude"); await owner.start();
     const jobs = new JobManager(owner, nullLogger); managers.push(jobs);

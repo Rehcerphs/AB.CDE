@@ -85,8 +85,10 @@ describe("optional local tools on the existing dashboard", () => {
     const post = (body: unknown) => fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
     const initial = await (await fetch(path, { headers })).json();
     expect(initial.sessions.find((s: any) => s.peerId === owner.id)).toMatchObject({ acceptingJobs: false, automaticHandling: false, inboxAlerts: false });
-    expect((await post({ peerId: owner.id, action: "options", options: { inboxAlerts: true } })).status).toBe(200);
-    expect((await post({ peerId: owner.id, action: "disconnect" })).status).toBe(200);
+    expect((await post({ peerId: owner.id, nativeSessionId: "native-sibling", action: "options", options: { inboxAlerts: true } })).status).toBe(403);
+    expect((await post({ peerId: owner.id, nativeSessionId: "native-sibling", action: "disconnect" })).status).toBe(403);
+    expect((await post({ peerId: owner.id, nativeSessionId: "native-owner", action: "options", options: { inboxAlerts: true } })).status).toBe(200);
+    expect((await post({ peerId: owner.id, nativeSessionId: "native-owner", action: "disconnect" })).status).toBe(200);
     await until(() => !owner.isConnected);
     expect(sibling.isConnected).toBe(true);
     expect((await sibling.peers()).some(p => p.id === owner.id)).toBe(false);
@@ -115,11 +117,14 @@ describe("optional local tools on the existing dashboard", () => {
     });
     const initial = await list();
     const sessions = initial.sessions.filter((session: { id: string }) => [codex.id, agy.id].includes(session.id))
-      .map(({ id, nativeSessionId, startedAt }: { id: string; nativeSessionId: string; startedAt: number }) => ({ id, nativeSessionId, startedAt }));
+      .map(({ id, agent, nativeSessionId, startedAt }: { id: string;agent:string; nativeSessionId: string; startedAt: number }) => ({ id,agent, nativeSessionId, startedAt }));
     expect(sessions).toHaveLength(2);
     expect((await post({ sessions, enabled: true }, "https://example.invalid")).status).toBe(403);
     expect((await post({ sessions: [{ ...sessions[0], startedAt: 0 }, sessions[1]], enabled: true })).status).toBe(409);
     expect((await list()).enabled).toBe(false);
+    expect((await post({ sessions, enabled: true })).status).toBe(409);
+    expect((await fetch(base + "/api/extensions/settings", {method:"POST",headers,
+      body:JSON.stringify({enabled:{contextDashboard:true}})})).status).toBe(200);
     expect((await post({ sessions, enabled: true })).status).toBe(200);
     expect((await list()).sessions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: codex.id, granted: true }), expect.objectContaining({ id: agy.id, granted: true }),

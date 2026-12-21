@@ -353,6 +353,62 @@ describe("opt-in host ownership and authenticated desktop administration", () =>
     release(f.peers); expect((await request).body).toMatchObject({ code: "source_unavailable" });
     expect((await host.gateway.handle(req("GET", "/hello"))).status).toBe(503);
   });
+  it.runIf(process.env.AB_DIAGNOSTICS_BROWSER === "1")("pairs a simulated phone through Classic and refreshes its revoked state in the exported dashboard", async () => {
+    const { chromium } = await import("playwright");
+    const f = fixture(), { node } = borrowed(f), port = await unusedPort(), localOrigin = "http://127.0.0.1:" + port;
+    const host = await prepareMobileDesktopHost(node, config(f.home, localOrigin));
+    const ui = await startUi({ home: f.home, pipe: "fixture-unused-pipe", port, log: nullLogger,
+      mobileAdmin: host.desktopAdmin, dashboardAssets: resolve("node_modules/.cache/dashboard-web"),
+      usage: async () => [], models: async () => [] });
+    closers.push(ui.close);
+    const browser = await chromium.launch({ executablePath: process.env.AB_BROWSER_BIN });
+    closers.push(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(9000);
+    await page.goto(ui.url);
+    async function phones() {
+      await page.goto(localOrigin + "/#/settings");
+      await page.locator("#config-tab-connections").click();
+      const region = page.getByRole("region", { name: "Phones" });
+      await region.getByRole("button", { name: "Show phones" }).click();
+      return region;
+    }
+    const region = await phones();
+    await region.getByText("No phones registered").waitFor();
+    await region.getByRole("link", { name: /Pair or manage phones/ }).click();
+    const invite = page.waitForResponse(response => response.url() === localOrigin + "/api/mobile/invitations");
+    await page.getByRole("button", { name: "Create pairing QR" }).click();
+    const { qr } = await (await invite).json() as { qr: PairingQr };
+    const result = await host.gateway.handle(req("POST", "/pairing/claims", undefined, {
+      invitationId: qr.invitationId, nonce: qr.nonce, deviceName: "Fixture phone", platform: "android",
+    }));
+    const claim = result.body as PairingClaim;
+    const card = page.getByRole("group", { name: "Fixture phone wants to pair" });
+    await card.waitFor();
+    expect((await card.locator("output").innerText()).replaceAll(" ", "") === claim.comparisonCode).toBe(true);
+    expect(await card.locator('[data-ph="answers"]').isChecked()).toBe(false);
+    await card.getByRole("button", { name: "Codes match, pair phone" }).click();
+    const revoke = page.getByRole("button", { name: "Revoke Fixture phone" });
+    await revoke.waitFor();
+    const issued = await host.gateway.handle(req("GET", "/pairing/claims/" + claim.claimId, undefined, undefined,
+      { authorization: "Bearer " + claim.claimToken, "idempotency-key": randomUUID() }));
+    expect(issued.status).toBe(200);
+    const credentials = (issued.body as { credentials: Credentials }).credentials;
+    await phones();
+    await region.getByText("Fixture phone · Paired").waitFor();
+    await region.getByRole("link", { name: /Pair or manage phones/ }).click();
+    await revoke.click();
+    await page.getByRole("button", { name: "Keep", exact: true }).click();
+    expect((await host.gateway.handle(req("GET", "/me", credentials))).status).toBe(200);
+    await revoke.click();
+    await page.locator('[data-ph="revoke"]').click();
+    await page.getByText("Revoked phones (1)").waitFor();
+    expect((await host.gateway.handle(req("GET", "/me", credentials))).status).toBe(401);
+    await phones();
+    await region.getByText("Fixture phone · Revoked").waitFor();
+    expect(await region.getByText("Fixture phone · Paired").count()).toBe(0);
+  }, 45000);
+
   it("pairs/confirms/issues/revokes through real owner-authenticated startUi routes", async () => {
     const f = fixture(), { node } = borrowed(f), port = await unusedPort(), localOrigin = `http://127.0.0.1:${port}`;
     const host = await prepareMobileDesktopHost(node, config(f.home, localOrigin));

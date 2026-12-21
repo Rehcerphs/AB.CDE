@@ -70,6 +70,7 @@ import { dashboardError } from "../network/remote-dashboard.js";
 import { markRemoteDashboard } from "../network/dashboard-projection.js";
 import { readBodyText } from "../core/http-body.js";
 import { handleExtensionRequest } from "../extensions/http.js";
+import { projectActivity, deliveryEvents, type DeliveryEvent } from "../core/delivery-events.js";
 import { handleSessionParticipation } from "./session-participation-api.js";
 import { dashboardRequestSchema, isDashboardReadPath, DASHBOARD_TIMEOUT_MS, type DashboardReadRequest, type DashboardReadResult } from "../network/dashboard-protocol.js";
 
@@ -100,6 +101,7 @@ async function jobOwner(home: string, job: string, original: string, node: Bridg
 }
 
 interface MessageRow {
+  events?: DeliveryEvent[];
   id: string;
   from_name: string;
   from_agent: string;
@@ -116,9 +118,15 @@ interface MessageRow {
 export function recentMessages(dbPath: string): MessageRow[] {
   const signature = messageFilesSignature(dbPath);
   if (recentCache?.dbPath !== dbPath || recentCache.signature !== signature) {
-    recentCache = { dbPath, signature, rows: searchMessages(dbPath, { limit: MAX_MESSAGES }) };
+    recentCache = { dbPath, signature, rows: searchMessages(dbPath, { limit: MAX_MESSAGES, receipts:true }) };
   }
-  return recentCache.rows.map((row) => ({ ...row }));
+  const events = new Map<string,DeliveryEvent[]>();
+  for (const e of deliveryEvents(dirname(dbPath),recentCache.rows.map(m=>m.id))) {
+    const list = events.get(e.id) ?? [];
+    list.push(e);
+    events.set(e.id,list);
+  }
+  return recentCache.rows.map(row => ({...row, events:events.get(row.id)}));
 }
 let recentCache: { dbPath: string; signature: string; rows: MessageRow[] } | undefined;
 function messageFilesSignature(dbPath: string): string {
@@ -133,7 +141,7 @@ function messageFilesSignature(dbPath: string): string {
   }).join("|");
 }
 
-async function brokerPeers(pipe: string, token: string, log: Logger): Promise<{ brokerPid: number | null; peers: PeerInfo[]; brokerState: "running" | "offline" | "slow" | "unavailable"; health: import("../core/health.js").BrokerHealth | null }> {
+async function brokerPeers(pipe: string, token: string, log: Logger): Promise<{ rosterConfirmed: boolean; brokerPid: number | null; peers: PeerInfo[]; brokerState: "running" | "offline" | "slow" | "unavailable"; health: import("../core/health.js").BrokerHealth | null }> {
   let client: BridgeClient | null = null;
   let brokerPid: number | null = null;
   let health: import("../core/health.js").BrokerHealth | null = null;
@@ -148,9 +156,9 @@ async function brokerPeers(pipe: string, token: string, log: Logger): Promise<{ 
       if (isUnsupportedOperation(error, "dashboardPeers")) return client!.request("peers", {}, 1_000);
       throw error;
     });
-    return { brokerPid, peers, health, brokerState: performance.now() - started >= 1_000 ? "slow" : "running" };
+    return { rosterConfirmed: true, brokerPid, peers, health, brokerState: performance.now() - started >= 1_000 ? "slow" : "running" };
   } catch (error) {
-    return { brokerPid, peers: [], health, brokerState: brokerFailureState(error) };
+    return { rosterConfirmed: false, brokerPid, peers: [], health, brokerState: brokerFailureState(error) };
   } finally {
     client?.close();
   }
@@ -159,6 +167,14 @@ async function brokerPeers(pipe: string, token: string, log: Logger): Promise<{ 
 function send(res: ServerResponse, status: number, body: unknown, type = "application/json; charset=utf-8"): void {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" });
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+type DirectTarget = Pick<PeerInfo, "id" | "agent" | "sessionId" | "startedAt">;
+function isDirectTarget(value: unknown): value is DirectTarget {
+  return isRecord(value) && Object.keys(value).every(key => ["id", "agent", "sessionId", "startedAt"].includes(key)) &&
+    typeof value.id === "string" && !!value.id.trim() && CODING_AGENTS.some(agent => agent === value.agent) &&
+    (value.sessionId === null || (typeof value.sessionId === "string" && !!value.sessionId.trim())) &&
+    typeof value.startedAt === "number" && Number.isSafeInteger(value.startedAt) && value.startedAt > 0;
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -353,6 +369,12 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       // Once invoked, submission may already be accepted. Never retry on abort.
       return node.send(args);
     };
+    const sendDirect = async (to: string, body: string, target: DirectTarget) => {
+      const node = await getSender();
+      signal.throwIfAborted();
+      const { id, agent, sessionId, startedAt } = target;
+      return node.dashboardDirect({ to, body, target: { id, agent, sessionId, startedAt } });
+    };
     const host = String(req.headers.host ?? "").replace(/:\d+$/, "");
     if (!ALLOWED_HOSTS.has(host)) return send(res, 403, { error: "forbidden host" });
     const url = new URL(req.url ?? "/", `http://${UI_HOST}`);
@@ -389,7 +411,7 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       const result = url.pathname === "/api/extensions/context" || url.pathname.startsWith("/api/extensions/context/")
         ? await handleContextRequest({ home: opts.home, method: req.method, path: url.pathname, body, peers: live.peers, resolveSession })
         : url.pathname === "/api/extensions/participation"
-        ? await handleSessionParticipation(opts.home, req.method, body, live.peers, args => networkRequest("sessionParticipation", args))
+        ? await handleSessionParticipation(opts.home, req.method, body, live.peers, args => networkRequest("sessionParticipation", args), live.rosterConfirmed)
         : await handleExtensionRequest({ home: opts.home, method: req.method, path: url.pathname, body, resolveSession });
       res.setHeader("cache-control", "no-store");
       return send(res, result?.status ?? 404, result?.body ?? { error: "unknown_extension_route" });
@@ -534,6 +556,7 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       const result = readHistory(dbPath, args.data);
       return send(res, 200, answer === "true" ? { ...result, answer: await answerHistory(args.data.query, result, loadConfig(opts.home, "other", opts.log), opts.home, opts.log, opts.historyAnswer) } : result);
     }
+    if (req.method === "GET" && url.pathname === "/api/project-activity") return send(res, 200, projectActivity(opts.home));
     if (req.method === "GET" && (url.pathname === "/api/decisions" || /^\/api\/decisions\/[^/]+\/history$/.test(url.pathname))) {
       let args: DecisionsArgs;
       let topic: string | undefined;
@@ -598,19 +621,22 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
         return send(res,200,await networkRequest("answerOwner",{id:questionMatch[1]!,answer:args.data}));
       } catch (error) { return send(res,409,{error:String((error as Error).message)}); }
     }
-    const approvalMatch = /^\/api\/approvals\/([0-9a-f-]{36})$/.exec(url.pathname);
+    const approvalMatch = /^\/api\/approvals\/([0-9a-f-]{36})(\/once)?$/.exec(url.pathname);
     if (req.method === "POST" && approvalMatch) {
       if (req.headers["x-agent-bridge"] !== "1") return send(res, 403, { error: "missing header" });
       let body;
       try { body = await readJson(req); } catch { return send(res, 400, { error: "Expected a JSON object." }); }
       if (!body || Array.isArray(body) || (body.decision !== "allow" && body.decision !== "deny") || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > MAX_APPROVAL_REASON_CHARS))) return send(res, 400, { error: "A decision of allow or deny and an optional reason are required." });
-      const outcome = await answerPendingApproval(opts.home, approvalMatch[1]!, { decision: body.decision, ...(typeof body.reason === "string" ? { reason: body.reason } : {}) });
+      // Separate path and source fail closed on older servers and relays.
+      // "dashboard once" must never enter the reusable approval allowlist.
+      const source = approvalMatch[2] ? "dashboard once" : "dashboard";
+      const outcome = await answerPendingApproval(opts.home, approvalMatch[1]!, { decision: body.decision, source, ...(typeof body.reason === "string" ? { reason: body.reason } : {}) });
       if (outcome === "expired") return send(res, 409, { outcome, error: "This approval was already answered, expired or cancelled." });
       if (outcome === "unavailable") return send(res, 504, { outcome, error: "The approval's owning process is unavailable. Refresh before answering again." });
-      return send(res, 200, { outcome, id: approvalMatch[1], answeredBy: "dashboard", decision: body.decision });
+      return send(res, 200, { outcome, id: approvalMatch[1], answeredBy: source, decision: body.decision });
     }
     if (req.method === "GET" && url.pathname === "/api/state") {
-      const { brokerPid, peers, brokerState, health } = await brokerPeers(opts.pipe, token, opts.log);
+      const { brokerPid, peers, brokerState, health, rosterConfirmed } = await brokerPeers(opts.pipe, token, opts.log);
       const runs = await listRunsResponsive(opts.home);
       const page = pageRuns(runs, null, DEFAULT_RUN_PAGE_SIZE);
       const remote = await remoteStateNow();
@@ -625,6 +651,7 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
         version: APP_VERSION,
         brokerPid,
         brokerState,
+        rosterConfirmed,
         health,
         peers: withT3(classifyPeers(peers, runs, opts.home)),
         runs: [...page.runs, ...remoteStates.flatMap((r) => r.runs)],
@@ -743,7 +770,8 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       let body: Record<string, unknown>, name: string;
       try { body = await readJson(req); name = decodeURIComponent(chatSend[2]!); }
       catch { return send(res, 400, { error: "invalid JSON or session" }); }
-      if (!isRecord(body) || Object.keys(body).some((k) => !["body", "child", "target"].includes(k)) ||
+      if (!isRecord(body) || Object.keys(body).some((k) => !["body", "child", "target", "registration"].includes(k)) ||
+          ("registration" in body && (chatSend[1] !== "sessions" || !isDirectTarget(body.registration) || !body.registration.sessionId)) ||
           typeof body.body !== "string" || !body.body.trim() || body.body.length > MAX_BODY_CHARS - 600 ||
           (body.child !== undefined && (typeof body.child !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(body.child))) ||
           (body.target !== undefined && body.target !== "parent") || (body.target === "parent" && !body.child)) return send(res, 400, { error: "a message, optional child and parent target are required" });
@@ -751,6 +779,10 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       const job = chatSend[1] === "jobs";
       const peers = (await brokerPeers(opts.pipe, token, opts.log)).peers;
       const local = peers.find((p) => p.name === name && !p.host && !p.name.includes("/") && !p.jobAgent && !p.unavailable);
+      const pinned = body.registration;
+      if (isDirectTarget(pinned) && (!local || local.id !== pinned.id || local.sessionId !== pinned.sessionId ||
+          local.agent !== pinned.agent || local.startedAt !== pinned.startedAt || peers.filter(p=>p.name===name&&!p.host).length !== 1))
+        return send(res, 409, { state:"not-supported", text:"Session registration changed. Refresh before sending." });
       let child: { id: string; title: string } | undefined;
       if (body.child) {
         const result = await readDashboard({ home: opts.home, log: opts.log, transcripts: opts.transcripts, history: () => historyFeed.connection, peers: async () => peers }, { path: `/api/${job ? "jobs" : "sessions"}/${encodeURIComponent(name)}/subagents` });
@@ -773,9 +805,18 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       }
       if (!local) return send(res, 409, { error: "This local session is not connected. Reopen it before sending." });
       if (!["claude", "codex", "opencode", "antigravity", "muse"].includes(local.agent)) return send(res, 409, { state: "not-supported", transport: "bridge", text: "Owner chat is not supported for this CLI." });
-      const result = await deliverDashboardChat(local, body.body.trim(), { child, parent: body.target === "parent",
-        queue: (...args) => { signal.throwIfAborted(); return queueChat(...args); },
-        send: (text) => sendMessage({ to: local.name, body: text }) });
+      let result;
+      try {
+        result = await deliverDashboardChat(local, body.body.trim(), { child, parent: body.target === "parent",
+          queue: (...args) => { signal.throwIfAborted(); return queueChat(...args); },
+          send: (text) => sendDirect(local.name, text, local) });
+      } catch (error) {
+        if (isUnsupportedOperation(error, "dashboardDirect") || (error instanceof BridgeError &&
+            ["unknown_target", "ambiguous_target", "bad_request", "unauthorized"].includes(error.code))) {
+          return send(res, 409, { state: "not-supported", transport: "bridge", text: "Could not verify the exact session. Refresh and check broker compatibility." });
+        }
+        throw error;
+      }
       if (result.receipt) {
         chatReceipts.add(result.receipt);
         if (chatReceipts.size > 2_000) chatReceipts.delete(chatReceipts.values().next().value!);
@@ -790,17 +831,32 @@ export async function startUi(opts: UiOptions): Promise<{ url: string; port: num
       const delivered = receipts.some((r) => r.readAt !== null);
       return send(res, 200, { state: delivered ? "delivered" : "queued", text: delivered ? "Delivered: consumed by the CLI delivery hook. This does not confirm a reply or completion." : "Queued: awaiting CLI consumption." });
     }
-    if (req.method === "POST" && url.pathname === "/api/send") {
-      // Also guards against cross-site form posts: they cannot set this header.
-      if (req.headers["x-agent-bridge"] !== "1") return send(res, 403, { error: "missing header" });
-      const body = await readJson(req);
-      const to = String(body.to ?? "").trim();
-      const text = String(body.body ?? "").trim();
-      if (!to || !text) return send(res, 400, { error: "to and body are required" });
+    if (req.method === "POST" && (url.pathname === "/api/send" || url.pathname === "/api/send/direct")) {
+      if (req.headers["x-agent-bridge"] !== "1" || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? "")) ||
+          req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+        return send(res, 403, { error: "Local dashboard origin, JSON and dashboard header required." });
+      }
+      let body;
+      try { body = await readJson(req); } catch { return send(res, 400, { error: "Invalid JSON." }); }
+      if (!isRecord(body) || typeof body.to !== "string" || typeof body.body !== "string" || !body.to.trim() || !body.body.trim()) {
+        return send(res, 400, { error: "to and body are required" });
+      }
+      const to = body.to.trim(), text = body.body.trim();
+      const direct = url.pathname === "/api/send/direct" || "target" in body;
       try {
-        const r = await sendMessage({ to, body: text });
-        return send(res, 200, { id: r.messages[0]?.id, deliveredTo: r.deliveredTo, queuedFor: r.queuedFor, replyRestrictions: r.replyRestrictions, replyGuidance: formatReplyRestrictions(r) });
+        let r;
+        if (direct) {
+          if (!isDirectTarget(body.target) || !/^[\w.-]+$/.test(to)) return send(res, 400, { error: "An exact local session is required." });
+          r = await sendDirect(to, text, body.target);
+        } else {
+          r = await sendMessage({ to, body: text });
+        }
+        return send(res, 200, { id: r.messages[0]?.id, ...(direct ? { target: body.target } : {}), deliveredTo: r.deliveredTo, queuedFor: r.queuedFor, replyRestrictions: r.replyRestrictions, replyGuidance: formatReplyRestrictions(r) });
       } catch (err) {
+        if (err instanceof BridgeError && ["unknown_target", "ambiguous_target", "unauthorized"].includes(err.code)) {
+          return send(res, 409, { error: "Recipient unavailable. Refresh and verify the selected session." });
+        }
+        if (isUnsupportedOperation(err, "dashboardDirect")) return send(res, 409, { error: "Update the broker for exact session delivery." });
         if (err instanceof BridgeError && err.code === "bad_request") return send(res, 400, { error: err.message });
         throw err;
       }

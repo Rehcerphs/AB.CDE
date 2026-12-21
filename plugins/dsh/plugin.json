@@ -1,6 +1,6 @@
 {
   "name": "ab.cde",
-  "version": "0.34.0",
+  "version": "0.34.2",
   "description": "Opt-in Agent Bridge client for DSH: one-call send and inbox over the local bridge broker.",
   "kind": "mcp-server",
   "entry": "server.mjs",

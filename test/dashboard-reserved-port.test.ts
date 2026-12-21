@@ -30,3 +30,13 @@ afterEach(async () => { vi.restoreAllMocks(); await env.cleanup(); });
     } finally { await a.close(); await b.close(); }
   });
 
+
+it("refuses an occupied explicit tray port without trying another listener", async () => {
+  const start = vi.spyOn(ui, "startUi").mockRejectedValue(Object.assign(new Error("reserved"), {code:"EACCES"}));
+  const controller = new DashboardController({home:env.home,pipe:env.pipe,log:nullLogger,port:49230,exactPort:true});
+  try {
+    await expect(controller.ensure()).rejects.toMatchObject({code:"EACCES"});
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(await findRunningDashboard(env.home)).toBeNull();
+  } finally { await controller.close(); }
+});

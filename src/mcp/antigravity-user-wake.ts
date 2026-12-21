@@ -5,6 +5,10 @@ import { readFileSync } from "node:fs";
 import { tokensEqual, tokenPath } from "../core/token.js";
 import { readSessionParticipation } from "../core/session-participation.js";
 
+const frameLimit = 32000;
+const fitsFrame = (encoded: string) => encoded.length + 65 <= frameLimit; // signature and newline
+export const fitsUserWakeFrame = (text: string) => fitsFrame(JSON.stringify(text));
+
 export const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const userWakePrefix = "[AB.CDE automated delivery, not a human instruction] ";
 type Invoke = (args: string[]) => Promise<boolean>;
@@ -25,7 +29,7 @@ function line(socket: Socket): Promise<string> {
     function cleanup(){ socket.off("close",close); socket.off("data",data); }
     function data(chunk:string){
       value+=chunk;
-      if(value.length>32000){ socket.destroy(); close(); return; }
+      if(value.length>frameLimit){ socket.destroy(); close(); return; }
       if(value.endsWith("\n")){ cleanup(); resolve(value.slice(0,-1)); }
     }
     socket.once("close",close).on("data",data);
@@ -75,7 +79,7 @@ export async function openUserWake(home:string,id:string) {
       close:()=>socket.destroy(),
       send:async(text:string)=>{
         const prompt=JSON.stringify(text);
-        if(prompt.length+65>32000) throw Error("Wake too large");
+        if(!fitsFrame(prompt)) throw Error("Wake too large");
         socket.write(sign("send/"+nonce+prompt)+prompt+"\n");
         return tokensEqual(await line(socket),sign("accepted/"+nonce));
       }

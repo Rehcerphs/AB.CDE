@@ -1454,7 +1454,8 @@ function buildModel(s) {
   const seen = new Set(s.runs.map((r) => r.name));
   const allRuns = [...s.runs, ...olderRuns.filter((r) => !seen.has(r.name))];
   for (const r of allRuns.sort((a, b) => a.startedAt - b.startedAt || a.name.localeCompare(b.name))) {
-    const key = r.job || (r.continues && ofSession.get(r.continues)) || r.name;
+    const scope = (id) => JSON.stringify([r.host, r.agent, id]);
+    const key = r.job || (r.continues && ofSession.get(scope(r.continues))) || r.name;
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { key, job: r.job || null, agent: r.agent, model: null, owner: ownerOf(r, live), turns: [] }));
     g.turns.push(r);
@@ -1463,7 +1464,7 @@ function buildModel(s) {
       // The level it really runs at; runs from before agent-bridge recorded it show their access.
       if (r.permission) g.permission = r.permission;
       else if (r.access && r.access !== "default" && !g.permission) g.permission = r.access;
-    if (r.session) ofSession.set(r.session, key);
+    if (r.session) ofSession.set(scope(r.session), key);
   }
   for (const g of groups.values()) {
     const last = g.turns[g.turns.length - 1];
@@ -1620,7 +1621,8 @@ const shownRuns = new Set(), groupsAgain = new Set();
 const hasNativeChat = (x) => Boolean(x.live && x.peer && x.peer.sessionId && !pcOf(x.name));
 function selectedKey(x) {
   if (route.group && route.group.startsWith("~")) return route.group;
-  return route.group && x.groups.some((g) => g.key === route.group) ? route.group : x.groups[0] ? x.groups[0].key : hasNativeChat(x) ? CHAT_KEY : null;
+  if (route.group) return x.groups.some((g) => g.key === route.group) ? route.group : null;
+  return x.groups[0] ? x.groups[0].key : hasNativeChat(x) ? CHAT_KEY : null;
 }
 const sessionApi = (name) => "/api/sessions/" + encodeURIComponent(name);
 
@@ -2029,7 +2031,7 @@ function renderSession() {
       (x.name === "earlier runs" ? "Runs from before sessions were recorded, or from sessions in other folders." : "This session has ended. Its subagents are kept for reference.") + "</div></div></div>";
   $("sCount").innerHTML = x.groups.length ? countsLine(countGroups(x.groups)) : "";
   renderSessionQuestions();
-  const sel = route.group && x.groups.find((g) => g.key === route.group) ? route.group : x.groups[0] && x.groups[0].key;
+  const sel = selectedKey(x);
   renderSessionList(x, selectedKey(x));
   const mine = state.messages.filter((m) => m.from_name === x.name || m.to_target === x.name || String(m.recipients || "").split(", ").includes(x.name));
   $("sMsgs").innerHTML = messagesHtml(mine);
@@ -2044,7 +2046,10 @@ function renderSession() {
   if (g) void showGroup(g);
   else {
     $("cAvatar").innerHTML = ""; $("cTitle").textContent = "No subagent selected"; $("cMeta").innerHTML = ""; $("cNote").textContent = ""; $("cList").innerHTML = ""; $("cList").classList.add("hidden"); $("cSub").textContent = ""; $("cHint").classList.add("hidden");
-    $("chat").innerHTML = '<div class="empty">Pick a subagent on the left to see its conversation.</div>'; lastChat = "";
+    $("chat").innerHTML = route.group
+      ? '<div class="empty">Unavailable job · ' + esc(route.group) + '. Check the owner and load older runs if needed.</div>'
+      : '<div class="empty">Pick a subagent on the left to see its conversation.</div>';
+    lastChat = "";
   }
 }
 
@@ -2572,7 +2577,9 @@ async function sendChat(parent = false) {
   chatSending.add(key); renderChatForm(x, selected);
   try {
     const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", "x-agent-bridge": "1" },
-      body: JSON.stringify({ body, ...(childId ? { child: childId } : {}), ...(parent ? { target: "parent" } : {}) }) });
+      body: JSON.stringify({ body, ...(!jobChild && x.peer.id && x.peer.sessionId && x.peer.startedAt ? {
+        registration:{id:x.peer.id,agent:x.peer.agent,sessionId:x.peer.sessionId,startedAt:x.peer.startedAt}
+      } : {}), ...(childId ? { child: childId } : {}), ...(parent ? { target: "parent" } : {}) }) });
     const d = await r.json();
     if (!r.ok) { chatResults.set(key, { ...d, text: d.text || d.error || "Message error: HTTP " + r.status }); return; }
     chatResults.set(key, d);

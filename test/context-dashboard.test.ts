@@ -145,12 +145,20 @@ it("enables Context for the selected connected project sessions and rejects stal
   const resolve = (id: string) => peers.some(peer => peer.id === id) ? "registration-" + id : null;
   const call = (method: string, path: string, body?: unknown) =>
     handleContextRequest({ home, method, path, body, peers, resolveSession: resolve });
-  const sessions = peers.slice(0, 2).map(peer => ({ id: peer.id, nativeSessionId: peer.sessionId, startedAt: peer.startedAt }));
+  const sessions = peers.slice(0, 2).map(peer => ({ id: peer.id, agent:peer.agent, nativeSessionId: peer.sessionId, startedAt: peer.startedAt }));
   const route = "/api/extensions/context";
-  expect(await call("POST", route + "/project-access", { sessions: [sessions[0], { ...sessions[1], startedAt: 2 }] }))
+  expect(await call("POST", route + "/project-access", { enabled:true,sessions: [sessions[0], { ...sessions[1], startedAt: 2 }] }))
     .toMatchObject({ status: 409 });
   expect(await call("GET", route)).toMatchObject({ body: { enabled: false, sessions: [{ granted: false }, { granted: false }, { granted: false }] } });
-  expect(await call("POST", route + "/project-access", { sessions })).toMatchObject({ status: 200 });
+  expect(await call("POST", route + "/project-access", { sessions })).toMatchObject({ status: 400 });
+  expect(await call("POST", route + "/project-access", { enabled:true, sessions:[{...sessions[0],agent:"dsh"}] })).toMatchObject({ status:409 });
+  saveSessionExtensions(home, unrelated.id, { enabled:{contextDashboard:true} }, resolve);
+  expect(await call("POST", route + "/project-access", { enabled:true, sessions })).toMatchObject({ status:409,body:{error:"dashboard_disabled"} });
+  expect(await call("GET", route)).toMatchObject({ body: { enabled:false,sessions:[{granted:false},{granted:false},{granted:true}] } });
+  expect(await call("GET", route + "/" + unrelated.id)).toMatchObject({status:403});
+  saveSessionExtensions(home, unrelated.id, { enabled:{contextDashboard:false} }, resolve);
+  saveExtensionSettings(home,{enabled:{contextDashboard:true}});
+  expect(await call("POST", route + "/project-access", { enabled:true, sessions })).toMatchObject({ status: 200 });
   expect(await call("GET", route)).toMatchObject({ body: { enabled: true, sessions: [{ granted: true }, { granted: true }, { granted: false }] } });
   expect(await call("POST", route + "/project-access", { enabled: false, sessions: sessions.slice(0, 1) })).toMatchObject({ status: 200 });
   expect(await call("GET", route)).toMatchObject({ body: { enabled: true, sessions: [{ granted: false }, { granted: true }, { granted: false }] } });

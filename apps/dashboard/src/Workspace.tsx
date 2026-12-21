@@ -4,8 +4,30 @@ import { DevelopmentWorkspace, developmentWorkspaceStorageKey, readDevelopmentPr
 import { HarnessIcon } from './HarnessIcon';
 import { projectDisplayLabel, projectFolder, projectFolderKey } from './project-label';
 
-type Session = { id: string; name: string; agent: string; cwd?: string; projectRoot?: string; chatTitle?: string | null; host?: string; jobAgent?: boolean; subagent?: boolean };
-export type Group = { id: string; name: string; projects: string[] };
+import { assign, memberships, type Group, type Peer } from './directory';
+export type { Group } from './directory';
+type Session = { sessionId?:string|null; id: string; name: string; agent: string; cwd?: string; projectRoot?: string; chatTitle?: string | null; host?: string; jobAgent?: boolean; subagent?: boolean };
+export async function saveAssignment(peer:Peer,id:string,move:boolean,preview:Group[]) {
+  const write=()=>{
+    const current=readGroups();
+    if(JSON.stringify(current)!==JSON.stringify(preview))throw Error('Groups changed. Review again.');
+    const next=assign(current,peer,id,move);
+    localStorage.setItem(storageKey,JSON.stringify(next));
+    const project=projectFolder(peer);
+    if(project&&peer.sessionId&&!peer.host&&JSON.stringify(next)!==JSON.stringify(current)){
+      try{
+        const key='ab-cde:assignments:v1',at=Date.now();
+        const previous=JSON.parse(localStorage.getItem(key)??'[]');
+        const record={project,kind:'assignment',id:crypto.randomUUID(),at,session:peer.sessionId,agent:peer.agent,
+          peer:peer.id,label:(move?'Moved to ':'Linked to ')+next.find(g=>g.id===id)?.name,
+          detail:peer.name+' · '+memberships(next,peer).map(g=>g.name).join(', ')};
+        localStorage.setItem(key,JSON.stringify([record,...previous.filter((r:{at:number})=>r.at>=at-7*86400000)].slice(0,500)));
+      }catch{/* Assignment remains authoritative if optional history is unavailable. */}
+    }
+    return next;
+  };
+  return navigator.locks ? navigator.locks.request(storageKey,write) : write();
+}
 const storageKey = 'abcde.workspace.groups';
 const projectRefreshMs = 15_000;
 
@@ -15,6 +37,7 @@ export function readGroups(): Group[] {
     if (Array.isArray(groups)) {
       return groups.filter((group): group is Group =>
         typeof group?.id === 'string' && typeof group.name === 'string' &&
+        [group.linked,group.exclusive].every(keys=>keys===undefined||(Array.isArray(keys)&&keys.every(k=>typeof k==='string'))) &&
         Array.isArray(group.projects) && group.projects.every((project: unknown) => typeof project === 'string'));
     }
   } catch {
@@ -23,7 +46,8 @@ export function readGroups(): Group[] {
   return [];
 }
 
-export function Workspace({ contextControl, onGroupsChanged }: {
+export function Workspace({ contextControl, onGroupsChanged, section }: {
+  section?: 'files'|'git'|'trees';
   contextControl?: (group: Group) => ReactNode;
   onGroupsChanged?: (groups: Group[]) => void;
 }) {
@@ -85,7 +109,8 @@ export function Workspace({ contextControl, onGroupsChanged }: {
         signal: AbortSignal.any([controller.signal, timeout]),
       });
       if (!response.ok) throw new Error();
-      const { peers } = await response.json() as { peers?: Session[] };
+      const { peers,rosterConfirmed } = await response.json() as { peers?: Session[]; rosterConfirmed?:boolean };
+      if(rosterConfirmed===false)throw Error();
       if (!controller.signal.aborted) {
         setSessions((peers ?? []).filter(peer => !peer.host && !peer.jobAgent && !peer.subagent && peer.agent !== 'other'));
         setLoadError('');
@@ -178,7 +203,7 @@ export function Workspace({ contextControl, onGroupsChanged }: {
 
   if (!contextControl) return <View className="gap-4">
     {!!loadError && <Text accessibilityRole="alert" className="text-red-300">{loadError}</Text>}
-    <DevelopmentWorkspace connected={projectOptions}/>
+    <DevelopmentWorkspace connected={projectOptions} section={section}/>
   </View>;
 
   return <View className="gap-4">
@@ -214,6 +239,7 @@ export function Workspace({ contextControl, onGroupsChanged }: {
       {nativeChats.map(chat => <View key={chat.id} className="border-t border-neutral-800 pt-2">
         <Text className="font-semibold text-white">{chat.title}</Text>
         <Text selectable className="text-neutral-400">{chat.id}</Text>
+        <Text className="text-sm text-neutral-300">{loadError||loading?'Registration unknown':sessions.some(s=>s.agent==='antigravity'&&s.sessionId===chat.id)?'Registered · connected':'Saved chat · no live registration found. Open this chat and run AB.CDE peers to connect.'}</Text>
         {chat.projects.map(path => <Text key={path} selectable className="text-neutral-300">{path}</Text>)}
       </View>)}
     </View>
@@ -227,6 +253,7 @@ export function Workspace({ contextControl, onGroupsChanged }: {
           <Text className="text-neutral-300">Remove group</Text>
         </Pressable>
       </View>
+      <Text className="text-sm text-neutral-300">Assigned sessions · {sessions.filter(p=>memberships(groups,p).includes(group)).map(p=>p.name).join(', ')||'None connected'}</Text>
       {contextControl(group)}
       <select aria-label={`Link project to ${group.name}`} value=""
         onChange={event => {

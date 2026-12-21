@@ -36,7 +36,11 @@ command-shell interpretation.
 In Session participation, select the exact session and explicitly enable
 automatic handling and inbox alerts. `wakeMode` is a per-native-session option:
 `notice` sends an inbox notice, while `direct` attaches at most 8192 bytes of
-redacted peer message text. Unattached messages remain in the inbox.
+redacted peer message text. Each wake considers up to 32 fresh messages after
+excluding previously reserved IDs. Bodies that exceed the byte budget or the
+encoded App frame limit stay in the inbox. Smaller messages can still fit.
+Delivery history distinguishes an attached body from an inbox notice for
+each message. Transport acceptance does not prove a read or a model turn.
 
 The waker requires positive idle evidence, checks for send-message support, and
 uses a read-only metadata request to verify the exact App conversation before
@@ -46,7 +50,10 @@ message's wake allowance.
 
 The shared ledger reserves exact message IDs before the transport call. Limits
 remain at most one alert per five minutes and three unanswered alerts before
-mute. Disconnect, quiet mail and repeated unread messages cannot trigger another
+mute. If fresh mail arrives during cooldown or an in-flight send, the idle
+waker schedules a check at the end of cooldown. It rechecks native identity,
+participation and unread mail before submission. No third message is needed.
+Disconnect, quiet mail and repeated unread messages cannot trigger another
 send. Unknown or failed send outcomes are not retried. Direct attachment claims
 prevent a later hook from automatically injecting the same body again.
 
@@ -59,6 +66,9 @@ can reset the unanswered count while retaining deduplication and cooldown.
 For an opted-in App chat, send once through the existing Bridge send tool to
 `agy-<native-conversation-uuid>` when that receiver is listed. If a native
 plugin already owns the chat, use its exact registered name or peer ID.
+The separate App receiver requires both message options and
+**Deliver bounded new messages**. Switching it to **Notice only** disables
+that receiver’s automatic wake. The native MCP waker supports notice mode.
 The App receiver accepts direct addresses only. Broadcasts and project aliases
 cannot trigger user-mode submission. The sender needs no separate wake call.
 

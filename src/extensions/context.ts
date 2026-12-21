@@ -7,14 +7,14 @@ import { resolveDbPath } from "../core/paths.js";
 import { redactReasonerText } from "./reasoner-contract.js";
 import type { PeerInfo } from "../core/protocol.js";
 import { z } from "zod";
-import { readExtensionSettings, saveExtensionSettings } from "./config.js";
+import { readExtensionSettings } from "./config.js";
 import { readSessionExtensions, saveSessionExtensions, sessionIdSchema, type SessionResolver } from "./sessions.js";
 
 export const CONTEXT_VERSION = "bridge-context.v1" as const;
 export const CONTEXT_LIMITS = Object.freeze({ directoryEntries: 128, files: 8, bytesPerFile: 65536, events: 50, sessions: 100, messageRows: 512, snippetChars: 1200, messageChars: 16384 });
 const projectContextInput = z.object({
-  enabled: z.boolean().default(true),
-  sessions: z.array(z.object({ id: sessionIdSchema, nativeSessionId: sessionIdSchema, startedAt: z.number().finite() }).strict())
+  enabled: z.boolean(),
+  sessions: z.array(z.object({ id: sessionIdSchema, agent: z.enum(["codex","dsh","antigravity"]), nativeSessionId: sessionIdSchema, startedAt: z.number().finite() }).strict())
     .min(1).max(CONTEXT_LIMITS.sessions),
 }).strict();
 const route = "/api/extensions/context";
@@ -137,18 +137,19 @@ export async function handleContextRequest({ home, method, path, body, peers, re
     const members = input.data.sessions.map(session => {
       const matches = peers.filter(peer => peer.id === session.id);
       const peer = matches.length === 1 ? matches[0] : undefined;
-      return peer && eligible(peer) && peer.sessionId === session.nativeSessionId && peer.startedAt === session.startedAt
+      return peer && eligible(peer) && peer.agent === session.agent && peer.sessionId === session.nativeSessionId && peer.startedAt === session.startedAt
         && resolveSession?.(peer.id) ? peer : null;
     });
     if (members.some(member => member === null)) return error(409, "project_sessions_changed");
     try {
+      // Changing this switch would also reactivate unrelated saved grants.
+      if (input.data.enabled && !readExtensionSettings(home).enabled.contextDashboard) return error(409, "dashboard_disabled");
       for (const member of members) {
         if (!member) continue;
         const current = readSessionExtensions(home, member.id, resolveSession);
         if (current.enabled.contextDashboard !== input.data.enabled) saveSessionExtensions(home, member.id,
           { enabled: { ...current.enabled, contextDashboard: input.data.enabled } }, resolveSession);
       }
-      if (input.data.enabled && !readExtensionSettings(home).enabled.contextDashboard) saveExtensionSettings(home, { enabled: { contextDashboard: true } });
       return { status: 200, body: { enabled: input.data.enabled, sessions: members.length } };
     } catch { return error(422, "context_unavailable"); }
   }
@@ -181,7 +182,7 @@ export async function handleContextRequest({ home, method, path, body, peers, re
     if (messages.unavailable) missingEvidence.push("message_store_unavailable_or_unreadable");
     missingEvidence.push("message_evidence_is_bounded_not_complete_history");
     if (!combined.length) missingEvidence.push("no_matching_registration_events_in_bounded_journal");
-    return { status: 200, body: { version: CONTEXT_VERSION, session: metadata(peer), source: "bridge-saved-context",
+    return { status: 200, body: { version: CONTEXT_VERSION, session: { ...metadata(peer), startedAt: peer.startedAt }, source: "bridge-saved-context",
       asOf: Date.now(), metrics: { inputTokens: null, outputTokens: null, windowTokens: null, percent: null },
       events: combined.slice(0, CONTEXT_LIMITS.events), missingEvidence,
       truncated: result.truncated || messages.truncated || combined.length > CONTEXT_LIMITS.events } };

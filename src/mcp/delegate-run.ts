@@ -145,19 +145,44 @@ export function worktreeArgs(target: CodingAgent, a: DelegateArgs, cfg: BridgeCo
   return { ...a, access, ...(sandbox !== undefined ? { sandbox } : {}) };
 }
 
+// One monotonic budget per turn. Admission queues must release their own
+// tickets before callers see a timeout, so never race an acquisition promise.
+class TurnDeadline {
+  private readonly end: number;
+  constructor(seconds: number, private readonly caller: AbortSignal) {
+    this.end = performance.now() + seconds * 1000;
+  }
+  remaining(stage: string): number {
+    this.caller.throwIfAborted();
+    const left = Math.ceil(this.end - performance.now());
+    if (left <= 0) throw new DelegateError(`Delegate timed out during ${stage}`, "timeout");
+    return left;
+  }
+  async wait<T>(stage: string, acquire: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const timer = AbortSignal.timeout(this.remaining(stage));
+    const signal = AbortSignal.any([this.caller, timer]);
+    try { return await acquire(signal); }
+    catch (error) {
+      if (this.caller.aborted || !timer.aborted) throw error;
+      throw Object.assign(new DelegateError(`Delegate timed out during ${stage}`, "timeout"), { cause: error });
+    }
+  }
+}
+
 /** Run the delegate; returns its result plus a report of what it changed. */
 export async function runDelegate(
   rc: RunContext, target: CodingAgent, a: DelegateArgs, signal: AbortSignal,
   onProgress: ((message: string) => void) | undefined, background: boolean, job?: Job,
 ): Promise<RunResult> {
   try {
+    const deadline = new TurnDeadline(a.timeout_sec ?? (background ? MAX_JOB_TIMEOUT_SEC : DEFAULT_DELEGATE_TIMEOUT_SEC), signal);
     if (target === "dsh") {
       if (a.host) throw new DelegateError("Remote DSH delegation cannot prove local originating-session consent", "failed");
       await assertDshEnabled(rc.home, rc.originSessionId);
       await assertDshContainmentConsent(rc.home, rc.originSessionId, a.experimental_windows_containment === true);
       if (a.experimental_windows_containment && (!background || !rc.dshWindowsScope)) throw new DelegateError("Experimental DSH containment requires an owned background runner; wait=true is unsupported", "failed");
     }
-    return await runDelegateTurn(rc, target, a, signal, onProgress, background, job);
+    return await runDelegateTurn(deadline, rc, target, a, signal, onProgress, background, job);
   }
   catch (error) {
     // Cover setup, root admission, continuation preparation and provider failures at one boundary.
@@ -171,48 +196,51 @@ export async function runDelegate(
   }
 }
 
-async function runDelegateTurn(
+async function runDelegateTurn(deadline: TurnDeadline,
   rc: RunContext, target: CodingAgent, a: DelegateArgs, signal: AbortSignal,
   onProgress: ((message: string) => void) | undefined, background: boolean, job?: Job,
 ): Promise<RunResult> {
   checkDepth(rc.cfg.maxDelegateDepth);
-  if (!job?.rootSession) return runWithWorktreeLease(rc, target, a, signal, onProgress, background, job);
+  if (!job?.rootSession) return runWithWorktreeLease(deadline, rc, target, a, signal, onProgress, background, job);
   const budget = new RootConcurrency(rc.home, job.rootSession);
   const owner = { id: `${job.name}-${randomUUID()}`, pid: process.pid };
   let timer: NodeJS.Timeout | undefined;
   try {
     if (!job.parentJob) budget.ensureLimit(rc.cfg.maxJobs);
     onProgress?.("queued: waiting for root admission");
-    await budget.acquireWhenAvailable(owner, signal);
+    await deadline.wait("root admission", pending => budget.acquireWhenAvailable(owner, pending));
     timer = setInterval(() => { try { budget.renew(owner); } catch (err) { rc.log.warn("could not renew root concurrency lease", { err: String(err) }); } }, SLOT_RENEW_MS);
     timer.unref();
-    return await runWithWorktreeLease(rc, target, a, signal, onProgress, background, job);
+    return await runWithWorktreeLease(deadline, rc, target, a, signal, onProgress, background, job);
   } finally { clearInterval(timer); try { budget.release(owner); } finally { budget.close(); } }
 }
 
-async function runWithWorktreeLease(rc: RunContext, target: CodingAgent, a: DelegateArgs, signal: AbortSignal, onProgress: ((message: string) => void) | undefined, background: boolean, job?: Job): Promise<RunResult> {
+async function runWithWorktreeLease(deadline: TurnDeadline, rc: RunContext, target: CodingAgent, a: DelegateArgs, signal: AbortSignal, onProgress: ((message: string) => void) | undefined, background: boolean, job?: Job): Promise<RunResult> {
   signal.throwIfAborted();
+  deadline.remaining("root admission");
   onProgress?.("preparing run context");
   const wt = a._worktree ?? (a.worktree ? await createWorktree({ cwd: a.cwd || rc.cwd(), home: rc.home, worktreeRoot: rc.cfg.worktreeRoot, base: a.base, jobId: randomUUID().slice(0, 8), log: rc.log }) : null);
   const root = wt?.path ?? bridgeWorktreeRoot(a.cwd || rc.cwd(), rc.home);
-  if (!root) return runDelegateInner(rc, target, a, signal, onProgress, background, job);
+  if (!root) return runDelegateInner(deadline, rc, target, a, signal, onProgress, background, job);
   const release = worktreeLease(rc.home, { path: root }, job?.id);
   try {
     // A reader that is just exiting must not fail the turn at once (AB-260): these state writes wait
     // for a fresh identity scan with backoff, then fail with the same blocker message as before.
-    const retry = { signal, log: rc.log, onWait: (message: string) => onProgress?.(`queued: ${message}`) };
-    if (wt) {
-      if (!a._worktree) await recordWorktreeOrigin(rc.home, wt, rc.log, retry);
-      else await prepareWorktreeContinuation(rc.home, wt, rc.log, retry);
-    } else {
-      assertPhysicalPath(root);
-      await invalidateWorktreePathProofWithRetry(rc.home, root, retry);
-    }
-    return await runDelegateInner(rc, target, wt ? { ...a, _worktree: wt } : a, signal, onProgress, background, job);
+    await deadline.wait("worktree admission", async pending => {
+      const retry = { signal: pending, log: rc.log, onWait: (message: string) => onProgress?.(`queued: ${message}`) };
+      if (wt) {
+        if (!a._worktree) await recordWorktreeOrigin(rc.home, wt, rc.log, retry);
+        else await prepareWorktreeContinuation(rc.home, wt, rc.log, retry);
+      } else {
+        assertPhysicalPath(root);
+        await invalidateWorktreePathProofWithRetry(rc.home, root, retry);
+      }
+    });
+    return await runDelegateInner(deadline, rc, target, wt ? { ...a, _worktree: wt } : a, signal, onProgress, background, job);
   } finally { release(); }
 }
 
-async function runDelegateInner(
+async function runDelegateInner(deadline: TurnDeadline,
   rc: RunContext,
   target: CodingAgent,
   a: DelegateArgs,
@@ -426,7 +454,7 @@ async function runDelegateInner(
       name: `${target}-${randomUUID().slice(0, 8)}`,
       header: `${target}${a.model ? ` (${a.model}${a.effort ? `, effort ${a.effort}` : ""})` : a.effort ? ` (effort ${a.effort})` : ""} in ${displayPath(workdir)}, access ${access ?? "default"}, by ${me}${a.session_id ? `, continues ${a.session_id}` : ""}\n${displayPathText(a.prompt)}\n---`,
       forward: onProgress,
-      admissionTimeoutMs: (a.timeout_sec ?? DEFAULT_DELEGATE_TIMEOUT_SEC) * 1000,
+      admissionTimeoutMs: Math.min(deadline.remaining("run metadata"), (a.timeout_sec ?? DEFAULT_DELEGATE_TIMEOUT_SEC) * 1000),
       meta: {
         metadataVersion: DELEGATION_METADATA_VERSION,
         bridgeVersion: APP_VERSION,
@@ -555,7 +583,7 @@ async function runDelegateInner(
         dshWindowsScope: rc.dshWindowsScope,
         cwd: workdir,
         sessionId: a.session_id ?? null,
-        timeoutSec: a.timeout_sec ?? (background ? MAX_JOB_TIMEOUT_SEC : DEFAULT_DELEGATE_TIMEOUT_SEC),
+        timeoutSec: deadline.remaining("run preparation") / 1000,
         maxDelegateDepth: launchMaxDelegateDepth,
         model: a.model ?? defaultModel,
         effort: a.effort ?? cfg.effort[target] ?? null,
@@ -599,7 +627,8 @@ async function runDelegateInner(
         // Context/reader checks precede native admission. Each retry owns its
         // own permit, including callbacks that arrive after an earlier attempt.
         onProgress?.("queued: waiting for machine startup admission");
-        const release = await acquireStartup(rc.home, signal, job?.name ?? a._job);
+        const release = await deadline.wait("machine startup admission", pending =>
+          acquireStartup(rc.home, pending, job?.name ?? a._job));
         try {
           signal.throwIfAborted();
           const previous = job?.providerUsage?.turnStartedAt === job?.startedAt ? job?.providerUsage : undefined;
@@ -625,7 +654,8 @@ async function runDelegateInner(
           if (!readOnlyPermission(launchPermission)) commandGrantsBlocked = true;
           reuse?.invalidate();
           reuse?.observe();
-          return await profile.run(launchCfg, { ...req, onSession: (id) => { release(); req.onSession?.(id); } }, launchArgs);
+          const timeoutSec = Math.min(req.timeoutSec, deadline.remaining("provider preflight") / 1000);
+          return await profile.run(launchCfg, { ...req, timeoutSec, onSession: (id) => { release(); req.onSession?.(id); } }, launchArgs);
         } finally { release(); }
       },
     );

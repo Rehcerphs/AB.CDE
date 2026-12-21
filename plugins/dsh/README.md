@@ -42,7 +42,7 @@ dsh-<workspace folder slug>-<first 8 hex of sha256(session id)>
 
 Environment inputs: `DSH_SESSION_ID`, `DSH_WORKSPACE`, `DSH_SESSION_TITLE`; overrides
 `--name`, `--session-id`, `AGENT_BRIDGE_NAME`. The hello payload also carries
-`sessionId`, `cwd`, `title`, `agent: "dsh"` and `version: "dsh-plugin-0.34.0"`.
+`sessionId`, `cwd`, `title`, `agent: "dsh"` and `version: "dsh-plugin-0.34.2"`.
 
 ## Commands
 
